@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using System.Text.Json;
+using DeckHost.Core.Plugins;
 using DeckHost.Core.Security;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -9,13 +10,14 @@ namespace DeckHost.Core.Server;
 /// <summary>
 /// /ws: the first frame must be either "auth" (deviceId + token) or "pair" (PIN) within the auth timeout.
 /// Tokens travel only in that frame (SPEC §2). Never log frame contents: they may hold tokens or PINs.
+/// After auth the client may send: action, resync, query.
 /// </summary>
 internal sealed class WsEndpoint(
     DeviceStore devices,
     PairingService pairing,
     SessionManager sessions,
+    DeckRuntime runtime,
     DeckServerOptions options,
-    Guid bootId,
     ILogger logger)
 {
     private const int MaxAuthFrameBytes = 2048;
@@ -95,20 +97,12 @@ internal sealed class WsEndpoint(
     private async Task RunSessionAsync(DeviceSession session, PairedDevice device)
     {
         await sessions.RegisterAsync(session);
+        runtime.Hub.Subscribe(session); // queues the snapshot, then live deltas
         logger.LogInformation("Device session started ({Device})", device.Name);
         using var pingStop = CancellationTokenSource.CreateLinkedTokenSource(session.Closing);
         var pingLoop = PingLoopAsync(session, pingStop.Token);
         try
         {
-            await session.SendAsync(new
-            {
-                type = "snapshot",
-                v = Protocol.Version,
-                bootId,
-                seq = 0,
-                state = new { device = new { name = device.Name } },
-            });
-
             while (session.Socket.State == WebSocketState.Open)
             {
                 var (status, text) = await WebSocketText.ReceiveAsync(session.Socket, MaxFrameBytes, CancellationToken.None);
@@ -118,12 +112,12 @@ internal sealed class WsEndpoint(
                     await session.CloseAsync(Protocol.Close.BadFrame, "Bad frame");
                     break;
                 }
-                var frame = Parse(text!);
-                if (frame?.Type == "action") await HandleActionAsync(session, frame);
+                if (Parse(text!) is { } frame) HandleFrame(session, frame);
             }
         }
         finally
         {
+            runtime.Hub.Unsubscribe(session);
             pingStop.Cancel();
             await pingLoop;
             sessions.Unregister(session);
@@ -132,15 +126,22 @@ internal sealed class WsEndpoint(
         }
     }
 
-    /// <summary>M1 handles only the debug echo action; the plugin action pipeline lands in M2.</summary>
-    private static async Task HandleActionAsync(DeviceSession session, ClientFrame frame)
+    private void HandleFrame(DeviceSession session, ClientFrame frame)
     {
-        if (string.IsNullOrEmpty(frame.ActionId) || frame.ActionId.Length > 64) return;
-        await session.SendAsync(new { type = "ack", actionId = frame.ActionId });
-        if (frame.Id == "debug.echo")
-            await session.SendAsync(new { type = "result", actionId = frame.ActionId, ok = true, value = new { echo = frame.Args } });
-        else
-            await session.SendAsync(new { type = "result", actionId = frame.ActionId, ok = false, code = "UNKNOWN_ACTION" });
+        switch (frame.Type)
+        {
+            case "action":
+                if (string.IsNullOrEmpty(frame.ActionId) || frame.ActionId.Length > 64 || string.IsNullOrEmpty(frame.Id)) return;
+                runtime.Dispatcher.Dispatch(session.DeviceId,
+                    new ActionRequest(frame.ActionId, frame.Id, frame.T, frame.ConfirmNonce, frame.Args), session.Send);
+                return;
+            case "resync":
+                runtime.Hub.Resync(session);
+                return;
+            case "query":
+                session.Send(runtime.Dispatcher.QueryResults(session.DeviceId, frame.ActionIds ?? [], runtime.BootId));
+                return;
+        }
     }
 
     private async Task PingLoopAsync(DeviceSession session, CancellationToken ct)
@@ -149,7 +150,7 @@ internal sealed class WsEndpoint(
         try
         {
             while (await timer.WaitForNextTickAsync(ct))
-                await session.SendAsync(new { type = "ping", tHost = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
+                session.Send(new { type = "ping", tHost = runtime.Time.GetUtcNow().ToUnixTimeMilliseconds() });
         }
         catch (OperationCanceledException) { }
     }

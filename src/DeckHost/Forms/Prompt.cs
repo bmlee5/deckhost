@@ -3,7 +3,7 @@ namespace DeckHost.Forms;
 /// <summary>Minimal single-line text prompt.</summary>
 internal static class Prompt
 {
-    public static string? Ask(IWin32Window owner, string question, string initial = "")
+    public static string? Ask(IWin32Window? owner, string question, string initial = "")
     {
         using var form = new Form
         {
@@ -12,7 +12,8 @@ internal static class Prompt
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
-            StartPosition = FormStartPosition.CenterParent,
+            StartPosition = owner is null ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent,
+            TopMost = owner is null,
         };
         var label = new Label { Text = question, Left = 10, Top = 10, Width = 400 };
         var box = new TextBox { Text = initial, Left = 10, Top = 34, Width = 400 };
@@ -21,6 +22,7 @@ internal static class Prompt
         form.Controls.AddRange([label, box, ok, cancel]);
         form.AcceptButton = ok;
         form.CancelButton = cancel;
-        return form.ShowDialog(owner) == DialogResult.OK ? box.Text.Trim() : null;
+        var result = owner is null ? form.ShowDialog() : form.ShowDialog(owner);
+        return result == DialogResult.OK ? box.Text.Trim() : null;
     }
 }

@@ -40,5 +40,8 @@ internal sealed record ClientFrame
     public string? ActionId { get; init; }
     public string? Id { get; init; }
     public double? T { get; init; }
+    public string? ConfirmNonce { get; init; }
     public JsonElement? Args { get; init; }
+    // query
+    public string[]? ActionIds { get; init; }
 }

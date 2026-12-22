@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using DeckHost.Core.Plugins;
 using DeckHost.Core.Security;
 using DeckHost.Core.Server;
 
@@ -21,7 +22,7 @@ public sealed class PortTests
             var devices = new DeviceStore(Path.Combine(dir, "d.json"));
             var ex = await Assert.ThrowsAsync<PortInUseException>(() => DeckServer.StartAsync(
                 new DeckServerOptions { Port = port, WebRoot = Path.Combine(dir, "www") },
-                devices, new PairingService(devices)));
+                devices, new PairingService(devices), new DeckRuntime()));
             Assert.Equal(port, ex.Port);
             Assert.Contains("NOT SAFE", ex.Message);
         }

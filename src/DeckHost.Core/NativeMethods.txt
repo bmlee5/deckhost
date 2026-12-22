@@ -6,3 +6,28 @@ WinVerifyTrust
 WINTRUST_DATA
 WINTRUST_FILE_INFO
 WINTRUST_ACTION_GENERIC_VERIFY_V2
+// M2: telemetry (PDH + memory)
+PdhOpenQuery
+PdhAddEnglishCounter
+PdhCollectQueryData
+PdhGetFormattedCounterValue
+PdhGetFormattedCounterArray
+PdhCloseQuery
+PDH_FMT_COUNTERVALUE_ITEM_W
+GlobalMemoryStatusEx
+// M2: power + lock
+GetPwrCapabilities
+SetSuspendState
+LockWorkStation
+PostMessage
+WM_SYSCOMMAND
+SC_MONITORPOWER
+OpenProcessToken
+GetCurrentProcess
+LookupPrivilegeValue
+AdjustTokenPrivileges
+SE_SHUTDOWN_NAME
+OpenInputDesktop
+GetUserObjectInformation
+CloseDesktop
+CloseHandle

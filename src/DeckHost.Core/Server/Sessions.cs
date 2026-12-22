@@ -1,40 +1,65 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
+using DeckHost.Core.Plugins;
 
 namespace DeckHost.Core.Server;
 
-/// <summary>One authenticated tablet connection. Sends are serialized; close is idempotent.</summary>
-internal sealed class DeviceSession(string deviceId, WebSocket socket)
+/// <summary>
+/// One authenticated tablet connection. Outbound messages go through a single ordered queue drained by
+/// one writer, so snapshot → deltas → acks/results reach the tablet in exactly the order they were queued.
+/// A tablet that can't keep up (queue full) is disconnected; it reconnects and resyncs.
+/// </summary>
+internal sealed class DeviceSession : IStateSubscriber
 {
-    private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private const int QueueCapacity = 512;
+    private const int TooSlow = 4508;
+
+    private readonly Channel<object> _out = Channel.CreateBounded<object>(
+        new BoundedChannelOptions(QueueCapacity) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
     private readonly CancellationTokenSource _cts = new();
+    private readonly Task _writer;
     private int _closed;
 
-    public string DeviceId { get; } = deviceId;
-    public WebSocket Socket { get; } = socket;
+    public DeviceSession(string deviceId, WebSocket socket)
+    {
+        DeviceId = deviceId;
+        Socket = socket;
+        _writer = Task.Run(WriteLoopAsync);
+    }
+
+    public string DeviceId { get; }
+    public WebSocket Socket { get; }
     public CancellationToken Closing => _cts.Token;
 
-    public async Task SendAsync<T>(T message)
+    public void Send(object message)
     {
         if (Volatile.Read(ref _closed) != 0) return;
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(message, Protocol.Json);
-        await _sendLock.WaitAsync();
-        try
+        if (!_out.Writer.TryWrite(message)) _ = CloseAsync(TooSlow, "Client too slow");
+    }
+
+    private async Task WriteLoopAsync()
+    {
+        await foreach (var message in _out.Reader.ReadAllAsync())
         {
-            if (Volatile.Read(ref _closed) != 0 || Socket.State != WebSocketState.Open) return;
-            await Socket.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
+            if (Socket.State != WebSocketState.Open) continue;
+            try
+            {
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(message, Protocol.Json);
+                await Socket.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
+            }
+            catch (WebSocketException) { }
+            catch (ObjectDisposedException) { }
         }
-        catch (WebSocketException) { }
-        catch (ObjectDisposedException) { }
-        finally { _sendLock.Release(); }
     }
 
     public async Task CloseAsync(int code, string reason)
     {
         if (Interlocked.Exchange(ref _closed, 1) != 0) return;
         _cts.Cancel();
-        await _sendLock.WaitAsync();
+        _out.Writer.TryComplete();
+        await Task.WhenAny(_writer, Task.Delay(TimeSpan.FromSeconds(1)));
         try
         {
             if (Socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
@@ -46,7 +71,6 @@ internal sealed class DeviceSession(string deviceId, WebSocket socket)
         catch (WebSocketException) { }
         catch (OperationCanceledException) { Socket.Abort(); }
         catch (ObjectDisposedException) { }
-        finally { _sendLock.Release(); }
     }
 }
 

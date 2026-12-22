@@ -1,6 +1,8 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using DeckHost.Core.Plugins;
+using DeckHost.Core.Plugins.BuiltIn;
 using DeckHost.Core.Security;
 using DeckHost.Core.Server;
 using Microsoft.Extensions.Time.Testing;
@@ -10,13 +12,17 @@ namespace DeckHost.Tests;
 /// <summary>A real Kestrel DeckServer on an ephemeral loopback port with temp-dir stores.</summary>
 public sealed class TestHost : IAsyncDisposable
 {
-    private TestHost(string dir, FakeTimeProvider time, DeviceStore devices, PairingService pairing, DeckServer server)
+    private TestHost(string dir, FakeTimeProvider time, DeviceStore devices, PairingService pairing, DeckServer server,
+        DeckRuntime runtime, TestPlugin plugin, ToggleProbe secureDesktop)
     {
         Dir = dir;
         Time = time;
         Devices = devices;
         Pairing = pairing;
         Server = server;
+        Runtime = runtime;
+        Plugin = plugin;
+        SecureDesktop = secureDesktop;
         Http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri(Origin) };
     }
 
@@ -25,17 +31,35 @@ public sealed class TestHost : IAsyncDisposable
     public DeviceStore Devices { get; }
     public PairingService Pairing { get; }
     public DeckServer Server { get; }
+    public DeckRuntime Runtime { get; }
+    public TestPlugin Plugin { get; }
+    public ToggleProbe SecureDesktop { get; }
+    /// <summary>Host clock in ms, as a well-behaved client would estimate it from pings.</summary>
+    public long Now => Time.GetUtcNow().ToUnixTimeMilliseconds();
     public HttpClient Http { get; }
     public int Port => Server.Port;
     public string Origin => $"http://127.0.0.1:{Port}";
     public Uri WsUri => new($"ws://127.0.0.1:{Port}/ws");
 
-    public static async Task<TestHost> StartAsync(TimeSpan? authTimeout = null)
+    public static async Task<TestHost> StartAsync(TimeSpan? authTimeout = null, TimeSpan? actionTimeout = null,
+        Action<DeckRuntime>? addPlugins = null)
     {
         var dir = TempDir.Create();
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var devices = new DeviceStore(Path.Combine(dir, "devices.json"), time);
         var pairing = new PairingService(devices, time);
+        var probe = new ToggleProbe();
+        var runtime = new DeckRuntime(new DeckRuntimeOptions
+        {
+            Time = time,
+            Lock = new WorkstationLock(() => probe.Value),
+            ActionTimeout = actionTimeout ?? TimeSpan.FromSeconds(4.5),
+        });
+        var plugin = new TestPlugin();
+        runtime.Registry.Add(plugin);
+        runtime.Registry.Add(new DebugPlugin());
+        addPlugins?.Invoke(runtime);
+
         var webRoot = Path.Combine(dir, "wwwroot");
         Directory.CreateDirectory(webRoot);
         await File.WriteAllTextAsync(Path.Combine(webRoot, "index.html"), "<!DOCTYPE html><title>t</title>");
@@ -45,8 +69,44 @@ public sealed class TestHost : IAsyncDisposable
             WebRoot = webRoot,
             AuthTimeout = authTimeout ?? TimeSpan.FromSeconds(2),
             PingInterval = TimeSpan.FromMilliseconds(200),
-        }, devices, pairing);
-        return new TestHost(dir, time, devices, pairing, server);
+        }, devices, pairing, runtime);
+        return new TestHost(dir, time, devices, pairing, server, runtime, plugin, probe);
+    }
+
+    /// <summary>Pair + authenticate + read the snapshot.</summary>
+    public async Task<(ClientWebSocket Ws, JsonElement Snapshot, string DeviceId, string Token)> ConnectPairedAsync()
+    {
+        var (id, token) = await PairAsync();
+        var ws = await AuthenticateAsync(id, token);
+        var snapshot = await Ws.ReceiveAsync(ws) ?? throw new InvalidOperationException("no snapshot");
+        Assert.Equal("snapshot", snapshot.GetProperty("type").GetString());
+        return (ws, snapshot, id, token);
+    }
+
+    public Task SendActionAsync(ClientWebSocket ws, string actionId, string id, long? t = null, string? confirmNonce = null) =>
+        Ws.SendAsync(ws, new { type = "action", actionId, id, t = t ?? Now, confirmNonce });
+
+    /// <summary>Next message of the given type (skipping pings, deltas and other types).</summary>
+    public static async Task<JsonElement> NextAsync(ClientWebSocket ws, string type, string? actionId = null, int timeoutMs = 6000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (true)
+        {
+            var left = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
+            if (left <= 0) throw new TimeoutException($"no '{type}' message");
+            var m = await Ws.ReceiveAsync(ws, timeoutMs: left) ?? throw new InvalidOperationException("socket closed");
+            if (m.GetProperty("type").GetString() != type) continue;
+            if (actionId is not null && m.GetProperty("actionId").GetString() != actionId) continue;
+            return m;
+        }
+    }
+
+    /// <summary>Sends an action and returns its result message.</summary>
+    public async Task<JsonElement> RunAsync(ClientWebSocket ws, string id, long? t = null, string? confirmNonce = null)
+    {
+        var actionId = Guid.NewGuid().ToString("N");
+        await SendActionAsync(ws, actionId, id, t, confirmNonce);
+        return await NextAsync(ws, "result", actionId);
     }
 
     public async Task<ClientWebSocket> ConnectAsync(string? origin = "")
@@ -80,7 +140,53 @@ public sealed class TestHost : IAsyncDisposable
     {
         Http.Dispose();
         await Server.DisposeAsync();
+        Runtime.Dispose();
         TempDir.Delete(Dir);
+    }
+}
+
+public sealed class ToggleProbe
+{
+    public volatile bool Value;
+}
+
+/// <summary>Actions with controllable behaviour for pipeline tests.</summary>
+public sealed class TestPlugin : DeckPluginBase
+{
+    private int _count;
+    public int Count => Volatile.Read(ref _count);
+
+    public override PluginManifest Manifest { get; } = new("test", "Test");
+    public override IReadOnlyList<string> StateTopics { get; } = ["test"];
+    public override IReadOnlyList<DeckActionInfo> Actions { get; } =
+    [
+        new("test.count", "Count"),
+        new("test.slow", "Slow"),
+        new("test.hang", "Hang"),
+        new("test.throws", "Throws"),
+        new("test.confirm", "Confirm", RequiresConfirm: true),
+        new("test.confirm2", "Confirm 2", RequiresConfirm: true),
+        new("test.lockedOk", "Locked OK", Idempotent: true, AllowedWhenLocked: true),
+        new("test.inject", "Inject", RequiresInjection: true),
+    ];
+
+    public void Set(object state) => Publish("test", state);
+
+    public override async Task<ActionResult> ExecuteAsync(string actionId, JsonElement? args, CancellationToken ct)
+    {
+        switch (actionId)
+        {
+            case "test.slow":
+                await Task.Delay(1500, CancellationToken.None);
+                break;
+            case "test.hang":
+                await Task.Delay(TimeSpan.FromSeconds(30), ct);
+                break;
+            case "test.throws":
+                throw new InvalidOperationException("boom");
+        }
+        Interlocked.Increment(ref _count);
+        return ActionResult.Success(new { count = Count });
     }
 }
 

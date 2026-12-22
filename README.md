@@ -4,7 +4,7 @@ Turn a spare Android tablet into a USB-connected Stream Deck for your Windows PC
 
 DeckHost is a Windows tray app. It serves a small web page to the tablet over USB, using `adb reverse`, so nothing goes over Wi-Fi. It never needs administrator rights. The full design is in [SPEC.md](SPEC.md).
 
-> **Status: milestone M1 of 4.** The host, security layer and USB link work. The tablet UI and the actual deck actions (audio, media, launchers, hotkeys) come in M2–M4. For now, `/debug.html` is a test page you can use to pair and connect.
+> **Status: milestone M2 of 4.** The host, security layer, USB link and the first plugins work: system stats, weather, app/folder/URL launchers, Pomodoro, and Lock/Sleep. Audio, media, per-app profiles, hotkeys and snippets come in M3, and the tablet UI in M4. For now, **Tray → Open debug page** gives a test page with a button for every action and a live view of the state.
 
 ## Requirements
 
@@ -27,7 +27,7 @@ Your data lives in `%LOCALAPPDATA%\DeckHost`:
 | `devices.json` | Paired tablets (only a hash of each token) |
 | `allowlist.json` | Apps, folders and URLs the deck may launch. Change it only through **Tray → Allowlist**. |
 | `deck.json` | Tile layouts and per-app profiles. Edit it by hand, then use **Tray → Reload deck.json**. |
-| `settings.json` | adb path and tablet serial |
+| `settings.json` | adb path, tablet serial, weather location (default Aurora, CO 80016), Pomodoro lengths (default 25/5). Change these from the Tray. |
 | `logs\` | Daily logs, 7 days kept. Tokens, PINs and snippet text are never logged. |
 
 ### deck.json example

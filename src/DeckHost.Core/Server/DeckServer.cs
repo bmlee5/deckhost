@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using DeckHost.Core.Plugins;
 using DeckHost.Core.Security;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
@@ -58,10 +59,11 @@ public sealed class DeckServer : IAsyncDisposable
     public int SessionCount => _sessions.Count;
 
     public static async Task<DeckServer> StartAsync(
-        DeckServerOptions options, DeviceStore devices, PairingService pairing, CancellationToken ct = default)
+        DeckServerOptions options, DeviceStore devices, PairingService pairing, DeckRuntime runtime,
+        CancellationToken ct = default)
     {
         Directory.CreateDirectory(options.WebRoot);
-        var bootId = Guid.NewGuid();
+        var bootId = runtime.BootId;
         var port = new PortHolder { Port = options.Port };
         var sessions = new SessionManager();
 
@@ -84,7 +86,7 @@ public sealed class DeckServer : IAsyncDisposable
 
         var app = builder.Build();
         var logger = options.LoggerFactory.CreateLogger("DeckHost.Server");
-        var ws = new WsEndpoint(devices, pairing, sessions, options, bootId, logger);
+        var ws = new WsEndpoint(devices, pairing, sessions, runtime, options, logger);
         var files = new PhysicalFileProvider(options.WebRoot);
 
         // UseWebSockets only exposes the upgrade feature (it accepts nothing by itself); it must run

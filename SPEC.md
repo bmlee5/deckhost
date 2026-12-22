@@ -1,7 +1,8 @@
 # DeckHost — Specification
 
-**Spec rev 1.6 · Product v1**
+**Spec rev 1.7 · Product v1**
 
+_Rev 1.7 (M2 build): §8 protocol reference added; unstamped actions count as stale; host also enforces the 200ms confirm gap; host action timeout 4.5s (so a TIMEOUT result beats the client's 5s timer); Sleep replies before suspending; lock detection = SessionSwitch + input-desktop probe; weather default Aurora, CO 80016._
 _Rev 1.6 (M1 build): pairing travels in the first WebSocket frame, so HTTP serves only static GET/HEAD; `adb start-server` retries at most once per minute; "trusted location" defined precisely._
 
 A non-admin Windows 11 (Windows 10 22H2 best-effort) .NET 10 LTS system tray host plus an embedded, lightweight English web client that turns a dedicated, factory-reset Android tablet into a HOME-only, USB-only Stream Deck.
@@ -18,7 +19,7 @@ A non-admin Windows 11 (Windows 10 22H2 best-effort) .NET 10 LTS system tray hos
 - Single WinForms tray app (`DeckHost`) + embedded ASP.NET Core Kestrel (`FrameworkReference Microsoft.AspNetCore.App`). Guard startup with a per-user single-instance mutex (`Local\DeckHost.<userSID>`). Optional autostart via the per-user `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` key (no admin).
 - Bind Kestrel on `127.0.0.1:8787` only (no `[::1]` bind; `adb reverse` uses IPv4 loopback) with `SocketOptionName.ExclusiveAddressUse` via `SocketTransportOptions.CreateBoundListenSocket`. If binding fails, show a loud Tray error (`Port 8787 in use - NOT SAFE`) and never auto-switch ports. The port is injectable for tests only; never switched at runtime. Serve static assets with `Cache-Control: no-store`.
 - Canonical origin is `http://127.0.0.1:8787`. Requests with `Host: localhost:8787` or `[::1]:8787` get a 302 redirect to the canonical origin (service worker and `localStorage` are per-origin).
-- Interop: `NAudio.Wasapi` for audio; `CsWin32` source generation for Win32 APIs (`SetWinEventHook`, `OpenProcess`, `GetTokenInformation`, `GetForegroundWindow`, `GetAsyncKeyState`, `SendInput`, `LockWorkStation`, `GetPwrCapabilities`, `SetSuspendState`, `PostMessage`/`WM_SYSCOMMAND`/`SC_MONITORPOWER`, `WinVerifyTrust`, `WTSRegisterSessionNotification`, `OpenInputDesktop`). No hand-written P/Invoke.
+- Interop: `NAudio.Wasapi` for audio; `CsWin32` source generation for Win32 APIs (`SetWinEventHook`, `OpenProcess`, `GetTokenInformation`, `GetForegroundWindow`, `GetAsyncKeyState`, `SendInput`, `LockWorkStation`, `GetPwrCapabilities`, `SetSuspendState`, `PostMessage`/`WM_SYSCOMMAND`/`SC_MONITORPOWER`, `WinVerifyTrust`, `OpenInputDesktop`/`GetUserObjectInformation`, PDH, `GlobalMemoryStatusEx`). Session lock/unlock comes from `SystemEvents.SessionSwitch`, which wraps `WTSRegisterSessionNotification`. No hand-written P/Invoke.
 - `AdbTracker`: Auto-detect `adb.exe` (PATH, `%LOCALAPPDATA%\Android\Sdk\platform-tools`, Tray path override) and run `adb start-server` whenever the ADB endpoint is closed (at startup and on reconnect, at most once per 60s). ADB endpoint is configurable (default `127.0.0.1:5037`) so tests can point it at a mock ADB server. Maintain a persistent socket using `host:track-devices` (no periodic `adb.exe` polling, no `shell:` calls). Re-apply `reverse:forward:tcp:8787;tcp:8787` (via `host:transport:<serial>`) on device attach, `WM_POWERBROADCAST` resume, or whenever a 30s `reverse:list-forward` check detects the mapping vanished. Reconnect with backoff and surface `ADB not found` / `Unauthorized device` / `No device` / `Connected` in the Tray.
 - Protocol: Versioned JSON over WebSocket (`v: 1`). Initial `snapshot` carries `bootId` (per-start GUID) and full state; incremental `delta` carries monotonic `seq` (client resyncs on gap). Host sends a 1s `ping` carrying `tHost`. Client stamps actions with `tHost + (performance.now() - pingRecvAt)` for a host-enforced 1000ms staleness TTL (honest-client guard only).
 - Split action replies: host sends an immediate receipt `ack` as soon as an action arrives (before execution; 400ms client timeout), then a `result` on completion (5s client timeout), recorded in an in-memory ring buffer of the last 20 `actionId` results so reconnecting clients can resolve outcomes without replaying.
@@ -77,7 +78,29 @@ A non-admin Windows 11 (Windows 10 22H2 best-effort) .NET 10 LTS system tray hos
 
 An `xUnit` integration test project runs against a real Kestrel instance on an ephemeral port starting in M1; each feature is verified in the milestone that builds it.
 
-- **M1:** WinForms Tray + Kestrel (`127.0.0.1:8787`, `ExclusiveAddressUse`, mutex, autostart) + Security Spine (Host/Origin + canonical redirect, SHA-256 static WS-frame token, single-session eviction, Tray revoke, 120s PIN pairing + lockout, Tray allowlist + Authenticode/SHA-256 pinning, `deck.json` JSON Schema reload) + `AdbTracker` + minimal `/debug` page (pair, connect, ping, one test action). Tests: port squatter fails loud; non-loopback Host/Origin, header/query tokens and unauthenticated sockets rejected; single-session eviction; revocation; 5-PIN lockout; `deck.json` unknown-ID rejection; swapped unsigned binary → `CHANGED`; UNC/args rejected; `adb reverse` recovery against a mock ADB server.
-- **M2:** `IDeckPlugin` host + split `ack`/`result` + `bootId` & 20-item ring buffer + System/Weather/Launcher/Pomodoro/Power plugins (`AoAc`/`DISPLAY OFF` via `PostMessage`, `confirmNonce`, locked-PC split policy). Tests: slow action `ack` <400ms + `result` ≤5s; expired/replayed `confirmNonce`; locked PC allows mute/media and blocks launch/power; ring-buffer resolution vs `bootId` restart guard.
+- **M1 ✅ (2026-12-22):** WinForms Tray + Kestrel (`127.0.0.1:8787`, `ExclusiveAddressUse`, mutex, autostart) + Security Spine (Host/Origin + canonical redirect, SHA-256 static WS-frame token, single-session eviction, Tray revoke, 120s PIN pairing + lockout, Tray allowlist + Authenticode/SHA-256 pinning, `deck.json` JSON Schema reload) + `AdbTracker` + minimal `/debug` page (pair, connect, ping, one test action). Tests: port squatter fails loud; non-loopback Host/Origin, header/query tokens and unauthenticated sockets rejected; single-session eviction; revocation; 5-PIN lockout; `deck.json` unknown-ID rejection; swapped unsigned binary → `CHANGED`; UNC/args rejected; `adb reverse` recovery against a mock ADB server.
+- **M2 ✅ (2026-12-22):** `IDeckPlugin` host + split `ack`/`result` + `bootId` & 20-item ring buffer + System/Weather/Launcher/Pomodoro/Power plugins (`AoAc`/`DISPLAY OFF` via `PostMessage`, `confirmNonce`, locked-PC split policy). Tests: slow action `ack` <400ms + `result` ≤5s; expired/replayed `confirmNonce`; locked PC allows mute/media and blocks launch/power; ring-buffer resolution vs `bootId` restart guard.
 - **M3:** Mic/Mixer, SMTC Media, Auto-Profile, Hotkeys (scancodes, Ctrl+Alt+Del/Win+L blocked), HWND/modifier-guarded Clipboard Snippets (Win+V/Cloud excluded, 300ms text restore). Tests: elevated foreground → `ADMIN`; HWND drift abort; held modifier → `RELEASE KEYS`; blocked chord rejection.
 - **M4:** Android client + zero-cache `sw.js` (`DECK`/`MIXER`/`TOOLS`, `touchend` bounds/cancel, explicit `STALE`/`Offline` timers, compact tile states, wake lock). E2E/manual: 500ms USB blip → `NOT SENT`/`CHECK PC` without double-fire; reload during outage recovers via `sw.js`; Home Screen standalone launch or Fully Kiosk; Modern Standby `DISPLAY OFF` + lock; confirmed sleep → `PC ASLEEP`; cleared `localStorage` → `Pair Device`.
+
+## 8. Protocol Reference (v1)
+
+All frames are JSON text. Client → host:
+
+| Frame | Fields | Notes |
+|---|---|---|
+| `pair` (first frame only) | `v`, `pin`, `name` | → `paired {deviceId, token}` or `pairFailed {reason: WRONG_PIN / LOCKED_OUT / PAIRING_CLOSED}`, then close 4410 |
+| `auth` (first frame only) | `v`, `deviceId`, `token` | → `snapshot`; bad → close 4401 |
+| `action` | `actionId` (≤64 chars, unique per tap), `id`, `t` (estimated host ms), `confirmNonce?`, `args?` | → `ack` immediately, then exactly one `result` |
+| `resync` | — | → fresh `snapshot` (send on a seq gap) |
+| `query` | `actionIds[]` (≤20) | → `queryResult {bootId, items[{actionId, status: done/pending/unknown, result?}]}` |
+
+Host → client: `snapshot {v, bootId, seq, state{topic: value}}`, `delta {seq, topic, state}`, `ping {tHost}` (1s), `ack {actionId}`, `result {actionId, ok, code?, value?, confirmNonce?, confirmExpiresInMs?}`.
+
+Topics: `host` (`name`, `locked`, `tzOffsetMin`), `catalog` (actions + flags), `deck` (deck.json), `system`, `weather`, `pomodoro`, `power`. M3 adds `mic`, `mixer`, `media`, `profile`.
+
+Result codes: `STALE` (missing `t`, or more than 1000ms from host time), `UNKNOWN_ACTION`, `PC_LOCKED`, `CONFIRM_REQUIRED` (carries the nonce), `CONFIRM_INVALID` (expired, replayed, or for another action or device), `CONFIRM_TOO_FAST` (<200ms; the nonce stays valid), `CHANGED`, `MISSING`, `NEEDS_ADMIN`, `UNSUPPORTED`, `TIMEOUT` (host gives up at 4.5s), `ERROR`; from M3 also `ADMIN`, `RELEASE_KEYS`. A repeated `actionId` is never executed twice: the host re-sends the stored result.
+
+Close codes: 4400 bad frame, 4401 auth failed, 4403 revoked, 4408 auth timeout, 4409 replaced by a newer session, 4410 pairing done, 4503 host stopping, 4508 client too slow.
+
+Built-in action IDs (M2): `debug.echo`, `weather.refresh`, `pomodoro.toggle` / `.reset` / `.skip`, `power.lock` / `.sleep` / `.displayOff` (all need confirmation; Sleep only with S3, Display Off only without it). Allowlist entries add `app.*`, `folder.*`, `url.*`.

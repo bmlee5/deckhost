@@ -1,7 +1,12 @@
+using DeckHost.Core.Plugins.BuiltIn;
+
 namespace DeckHost.Core.Config;
 
 public sealed record HostSettings
 {
+    public WeatherLocation Weather { get; init; } = WeatherLocation.Default;
+    public PomodoroSettings Pomodoro { get; init; } = new();
+
     /// <summary>Explicit adb.exe path chosen in the Tray; null = auto-detect.</summary>
     public string? AdbPathOverride { get; init; }
 

@@ -3,6 +3,9 @@ using DeckHost.Core.Adb;
 using DeckHost.Core.Allowlist;
 using DeckHost.Core.Config;
 using DeckHost.Core.Logging;
+using DeckHost.Core.Platform;
+using DeckHost.Core.Plugins;
+using DeckHost.Core.Plugins.BuiltIn;
 using DeckHost.Core.Security;
 using DeckHost.Core.Server;
 using DeckHost.Forms;
@@ -11,14 +14,14 @@ using Microsoft.Win32;
 
 namespace DeckHost;
 
-/// <summary>The tray app: owns the stores, the Kestrel server and the ADB tracker.</summary>
-internal sealed class TrayContext : ApplicationContext
+/// <summary>The tray app: owns the stores, the plugin runtime, the Kestrel server and the ADB tracker.</summary>
+internal sealed class TrayContext : ApplicationContext, IHostNotifier
 {
-    /// <summary>Built-in action IDs that deck.json may reference. Plugins add theirs from M2 on.</summary>
-    private static readonly string[] BuiltInActionIds = ["debug.echo"];
+    private static readonly HttpClient Http = CreateHttp();
 
     private readonly SynchronizationContext _ui;
     private readonly NotifyIcon _icon;
+    private readonly HiddenWindow _hiddenWindow = new();
     private readonly ToolStripMenuItem _serverItem = new("Server: starting") { Enabled = false };
     private readonly ToolStripMenuItem _adbItem = new("ADB: starting") { Enabled = false };
     private readonly ToolStripMenuItem _retryItem = new("Retry server start") { Visible = false };
@@ -31,6 +34,10 @@ internal sealed class TrayContext : ApplicationContext
     private readonly PairingService _pairing;
     private readonly AllowlistStore _allowlist;
     private readonly DeckConfigService _deck;
+    private readonly WorkstationLock _lock = new(SecureDesktop.IsActive);
+    private readonly DeckRuntime _runtime;
+    private readonly WeatherPlugin _weather;
+    private readonly PowerPlugin _power;
 
     private DeckServer? _server;
     private AdbTracker? _adb;
@@ -50,7 +57,6 @@ internal sealed class TrayContext : ApplicationContext
         _devices = new DeviceStore(_paths.DevicesFile);
         _pairing = new PairingService(_devices);
         _allowlist = new AllowlistStore(_paths.AllowlistFile);
-        _deck = new DeckConfigService(_paths.DeckFile, KnownActionIds);
 
         _icon = new NotifyIcon
         {
@@ -61,20 +67,38 @@ internal sealed class TrayContext : ApplicationContext
         };
         _icon.DoubleClick += (_, _) => ShowPairing();
 
+        _runtime = new DeckRuntime(new DeckRuntimeOptions
+        {
+            LoggerFactory = _loggers,
+            Notifier = this,
+            Lock = _lock,
+        });
+        _weather = new WeatherPlugin(Http, () => _settings.Current.Weather);
+        _power = new PowerPlugin(new WindowsPowerApi(() => _hiddenWindow.Handle));
+        var registry = _runtime.Registry;
+        registry.Add(new DebugPlugin());
+        registry.Add(new SystemPlugin(() => new PdhSystemSampler()));
+        registry.Add(_weather);
+        registry.Add(new LauncherPlugin(_allowlist, new WindowsProcessLauncher()));
+        registry.Add(new PomodoroPlugin(() => _settings.Current.Pomodoro));
+        registry.Add(_power);
+
+        _deck = new DeckConfigService(_paths.DeckFile, KnownActionIds);
+        _deck.Reloaded += _runtime.PublishDeck;
         var deckResult = _deck.Reload();
-        if (!deckResult.Ok) Notify("deck.json has errors", string.Join("\n", deckResult.Errors.Take(3)), ToolTipIcon.Warning);
+        if (!deckResult.Ok)
+        {
+            _runtime.PublishDeck(_deck.Current);
+            Notify("deck.json has errors", string.Join("\n", deckResult.Errors.Take(3)), ToolTipIcon.Warning);
+        }
 
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
         _ = StartServerAsync();
         StartAdb();
     }
 
-    private IReadOnlySet<string> KnownActionIds()
-    {
-        var ids = new HashSet<string>(_allowlist.Ids(), StringComparer.Ordinal);
-        ids.UnionWith(BuiltInActionIds);
-        return ids;
-    }
+    private IReadOnlySet<string> KnownActionIds() => _runtime.Registry.KnownActionIds();
 
     private ContextMenuStrip BuildMenu()
     {
@@ -100,6 +124,8 @@ internal sealed class TrayContext : ApplicationContext
             Item("Open deck.json", OpenDeckFile),
             Item("Reload deck.json", ReloadDeck),
             new ToolStripSeparator(),
+            Item("Weather location...", ShowWeatherLocation),
+            Item("Pomodoro lengths...", ShowPomodoroLengths),
             Item("Settings...", ShowSettings),
             autostart,
             Item("Open debug page", OpenDebugPage),
@@ -123,7 +149,7 @@ internal sealed class TrayContext : ApplicationContext
         _serverItem.Text = "Server: starting";
         try
         {
-            _server = await DeckServer.StartAsync(new DeckServerOptions { LoggerFactory = _loggers }, _devices, _pairing);
+            _server = await DeckServer.StartAsync(new DeckServerOptions { LoggerFactory = _loggers }, _devices, _pairing, _runtime);
             _serverItem.Text = $"Server: 127.0.0.1:{_server.Port}";
             _icon.Icon = SystemIcons.Application;
             _icon.Text = "DeckHost - running";
@@ -163,7 +189,16 @@ internal sealed class TrayContext : ApplicationContext
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
         // SystemEvents surfaces WM_POWERBROADCAST; the reverse mapping is usually gone after sleep.
-        if (e.Mode == PowerModes.Resume) _adb?.RequestReapply();
+        if (e.Mode != PowerModes.Resume) return;
+        _power.OnResumed();
+        _adb?.RequestReapply();
+    }
+
+    private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        // The secure-desktop probe in WorkstationLock also covers the lock screen and UAC prompts.
+        if (e.Reason == SessionSwitchReason.SessionLock) _lock.SetSessionLocked(true);
+        else if (e.Reason == SessionSwitchReason.SessionUnlock) _lock.SetSessionLocked(false);
     }
 
     private void ShowPairing()
@@ -195,6 +230,30 @@ internal sealed class TrayContext : ApplicationContext
         _settings.Update(_ => form.Result);
         if (before.AdbPathOverride != form.Result.AdbPathOverride) _ = RestartAdbAsync();
         else _adb?.RequestReapply();
+    }
+
+    private void ShowWeatherLocation()
+    {
+        using var form = new WeatherLocationForm(Http, _settings.Current.Weather);
+        if (form.ShowDialog() != DialogResult.OK || form.Result is null) return;
+        _settings.Update(s => s with { Weather = form.Result });
+        _ = _weather.RefreshAsync(force: false);
+    }
+
+    private void ShowPomodoroLengths()
+    {
+        var current = _settings.Current.Pomodoro;
+        var work = Prompt.Ask(null, "Focus minutes (1-180):", current.WorkMinutes.ToString());
+        if (work is null) return;
+        var brk = Prompt.Ask(null, "Break minutes (1-60):", current.BreakMinutes.ToString());
+        if (brk is null) return;
+        if (!int.TryParse(work, out var w) || w is < 1 or > 180 || !int.TryParse(brk, out var b) || b is < 1 or > 60)
+        {
+            MessageBox.Show("Use whole minutes: focus 1-180, break 1-60.", "DeckHost", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        _settings.Update(s => s with { Pomodoro = new PomodoroSettings(w, b) });
+        Notify("Pomodoro", $"Focus {w} min, break {b} min. Applies from the next session.", ToolTipIcon.Info);
     }
 
     private void OpenDeckFile()
@@ -231,12 +290,23 @@ internal sealed class TrayContext : ApplicationContext
         Process.Start(psi);
     }
 
+    /// <summary>IHostNotifier: plugin notifications (e.g. Pomodoro done) as Windows toasts.</summary>
+    void IHostNotifier.Notify(string title, string text) => _ui.Post(_ => Notify(title, text, ToolTipIcon.Info), null);
+
     private void Notify(string title, string text, ToolTipIcon icon) =>
         _icon.ShowBalloonTip(8000, title, text.Length == 0 ? title : text, icon);
+
+    private static HttpClient CreateHttp()
+    {
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("DeckHost/1.0");
+        return http;
+    }
 
     protected override void ExitThreadCore()
     {
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
         _icon.Visible = false;
         var shutdown = Task.Run(async () =>
         {
@@ -244,6 +314,8 @@ internal sealed class TrayContext : ApplicationContext
             if (_server is not null) await _server.DisposeAsync();
         });
         shutdown.Wait(TimeSpan.FromSeconds(5));
+        _runtime.Dispose();
+        _hiddenWindow.DestroyHandle();
         _loggers.Dispose();
         base.ExitThreadCore();
     }
@@ -252,5 +324,11 @@ internal sealed class TrayContext : ApplicationContext
     {
         if (disposing) _icon.Dispose();
         base.Dispose(disposing);
+    }
+
+    /// <summary>Invisible top-level window that receives our own posted SC_MONITORPOWER (never broadcast).</summary>
+    private sealed class HiddenWindow : NativeWindow
+    {
+        public HiddenWindow() => CreateHandle(new CreateParams { Caption = "DeckHost" });
     }
 }

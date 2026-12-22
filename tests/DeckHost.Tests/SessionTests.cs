@@ -19,7 +19,8 @@ public sealed class SessionTests : IAsyncLifetime
         var snapshot = await Ws.ReceiveAsync(ws);
         Assert.Equal("snapshot", snapshot!.Value.GetProperty("type").GetString());
         Assert.Equal(_host.Server.BootId, snapshot.Value.GetProperty("bootId").GetGuid());
-        Assert.Equal(0, snapshot.Value.GetProperty("seq").GetInt32());
+        Assert.Equal(_host.Runtime.Hub.Seq, snapshot.Value.GetProperty("seq").GetInt64());
+        Assert.True(snapshot.Value.GetProperty("state").TryGetProperty("catalog", out _));
 
         var ping = await Ws.ReceiveAsync(ws, skipPings: false);
         Assert.Equal("ping", ping!.Value.GetProperty("type").GetString());
@@ -33,13 +34,12 @@ public sealed class SessionTests : IAsyncLifetime
         using var ws = await _host.AuthenticateAsync(id, token);
         await Ws.ReceiveAsync(ws); // snapshot
 
-        await Ws.SendAsync(ws, new { type = "action", actionId = "a1", id = "debug.echo", args = new { n = 7 } });
-        var ack = await Ws.ReceiveAsync(ws);
-        var result = await Ws.ReceiveAsync(ws);
-        Assert.Equal("ack", ack!.Value.GetProperty("type").GetString());
-        Assert.Equal("result", result!.Value.GetProperty("type").GetString());
-        Assert.True(result.Value.GetProperty("ok").GetBoolean());
-        Assert.Equal(7, result.Value.GetProperty("value").GetProperty("echo").GetProperty("n").GetInt32());
+        await Ws.SendAsync(ws, new { type = "action", actionId = "a1", id = "debug.echo", t = _host.Now, args = new { n = 7 } });
+        var ack = await TestHost.NextAsync(ws, "ack");
+        var result = await TestHost.NextAsync(ws, "result");
+        Assert.Equal("a1", ack.GetProperty("actionId").GetString());
+        Assert.True(result.GetProperty("ok").GetBoolean());
+        Assert.Equal(7, result.GetProperty("value").GetProperty("echo").GetProperty("n").GetInt32());
     }
 
     [Fact]
@@ -83,8 +83,8 @@ public sealed class SessionTests : IAsyncLifetime
         await Ws.ReceiveAsync(second);
 
         Assert.Equal(Protocol.Close.Replaced, await Ws.ReceiveCloseAsync(first));
-        await Ws.SendAsync(second, new { type = "action", actionId = "a2", id = "debug.echo" });
-        Assert.Equal("ack", (await Ws.ReceiveAsync(second))!.Value.GetProperty("type").GetString());
+        await _host.SendActionAsync(second, "a2", "debug.echo");
+        await TestHost.NextAsync(second, "ack", "a2");
         Assert.Equal(1, _host.Server.SessionCount);
     }
 
