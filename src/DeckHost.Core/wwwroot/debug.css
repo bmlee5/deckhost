@@ -1,0 +1,9 @@
+html, body { margin: 0; background: #000; color: #eee; font: 16px/1.4 system-ui, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 22px; }
+h2 { font-size: 16px; color: #9ab; margin-top: 24px; }
+a { color: #6cf; }
+input, button { font: inherit; padding: 10px 14px; margin: 4px 4px 4px 0; border-radius: 6px; border: 1px solid #555; background: #111; color: #eee; }
+button { cursor: pointer; }
+button:active { background: #333; }
+pre { background: #0b0b0b; border: 1px solid #333; padding: 8px; height: 280px; overflow: auto; font-size: 12px; white-space: pre-wrap; }

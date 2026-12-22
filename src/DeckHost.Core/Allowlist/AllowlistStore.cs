@@ -1,0 +1,142 @@
+using System.Text;
+using DeckHost.Core.Config;
+
+namespace DeckHost.Core.Allowlist;
+
+/// <summary>
+/// The action allowlist. Mutated ONLY from the Tray UI (SPEC §2) — no server endpoint touches it.
+/// Stored as plain JSON for readability/backup; entries are re-validated on load and pinned at approval.
+/// </summary>
+public sealed class AllowlistStore
+{
+    private readonly string _path;
+    private readonly TimeProvider _time;
+    private readonly object _gate = new();
+    private List<AllowlistEntry> _entries;
+
+    public AllowlistStore(string path, TimeProvider? time = null)
+    {
+        _path = path;
+        _time = time ?? TimeProvider.System;
+        _entries = (JsonFile.Read<List<AllowlistEntry>>(path) ?? []).Where(IsStructurallyValid).ToList();
+    }
+
+    public event Action? Changed;
+
+    public IReadOnlyList<AllowlistEntry> List()
+    {
+        lock (_gate) return _entries.ToArray();
+    }
+
+    public AllowlistEntry? Get(string id)
+    {
+        lock (_gate) return _entries.Find(e => e.Id == id);
+    }
+
+    public IReadOnlySet<string> Ids()
+    {
+        lock (_gate) return _entries.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+    }
+
+    public AllowlistEntry AddApp(string label, string path)
+    {
+        var resolved = PathPolicy.ValidateExecutable(path);
+        var (mode, value) = BinaryPinning.CreatePin(resolved);
+        return Add(AllowlistKind.App, label, resolved, mode, value);
+    }
+
+    public AllowlistEntry AddFolder(string label, string path) =>
+        Add(AllowlistKind.Folder, label, PathPolicy.ValidateFolder(path), PinMode.None, null);
+
+    public AllowlistEntry AddUrl(string label, string url) =>
+        Add(AllowlistKind.Url, label, PathPolicy.ValidateUrl(url).AbsoluteUri, PinMode.None, null);
+
+    /// <summary>Re-approve after a <see cref="VerifyOutcome.Changed"/> (e.g. the user updated an unsigned tool).</summary>
+    public AllowlistEntry Reapprove(string id)
+    {
+        var existing = Get(id) ?? throw new AllowlistValidationException("Unknown allowlist entry.");
+        AllowlistEntry updated = existing.Kind switch
+        {
+            AllowlistKind.App => Repin(existing),
+            AllowlistKind.Folder => existing with { Target = PathPolicy.ValidateFolder(existing.Target), ApprovedAt = _time.GetUtcNow() },
+            _ => existing with { ApprovedAt = _time.GetUtcNow() },
+        };
+        Replace(updated);
+        return updated;
+    }
+
+    public bool Remove(string id)
+    {
+        bool removed;
+        lock (_gate)
+        {
+            removed = _entries.RemoveAll(e => e.Id == id) > 0;
+            if (removed) Save();
+        }
+        if (removed) Changed?.Invoke();
+        return removed;
+    }
+
+    private AllowlistEntry Repin(AllowlistEntry existing)
+    {
+        var resolved = PathPolicy.ValidateExecutable(existing.Target);
+        var (mode, value) = BinaryPinning.CreatePin(resolved);
+        return existing with { Target = resolved, Pin = mode, PinValue = value, ApprovedAt = _time.GetUtcNow() };
+    }
+
+    private AllowlistEntry Add(AllowlistKind kind, string label, string target, PinMode mode, string? value)
+    {
+        label = label.Trim();
+        if (label.Length is 0 or > 12) throw new AllowlistValidationException("Label must be 1-12 characters.");
+        AllowlistEntry entry;
+        lock (_gate)
+        {
+            entry = new AllowlistEntry
+            {
+                Id = UniqueId(kind, label),
+                Kind = kind,
+                Label = label,
+                Target = target,
+                Pin = mode,
+                PinValue = value,
+                ApprovedAt = _time.GetUtcNow(),
+            };
+            _entries.Add(entry);
+            Save();
+        }
+        Changed?.Invoke();
+        return entry;
+    }
+
+    private void Replace(AllowlistEntry updated)
+    {
+        lock (_gate)
+        {
+            var i = _entries.FindIndex(e => e.Id == updated.Id);
+            if (i < 0) throw new AllowlistValidationException("Unknown allowlist entry.");
+            _entries[i] = updated;
+            Save();
+        }
+        Changed?.Invoke();
+    }
+
+    private string UniqueId(AllowlistKind kind, string label)
+    {
+        var slug = new StringBuilder();
+        foreach (var c in label.ToLowerInvariant())
+            if (char.IsAsciiLetterOrDigit(c)) slug.Append(c);
+            else if (slug.Length > 0 && slug[^1] != '-') slug.Append('-');
+        var baseId = $"{kind.ToString().ToLowerInvariant()}.{(slug.Length > 0 ? slug.ToString().Trim('-') : "item")}";
+        var id = baseId;
+        for (var n = 2; _entries.Any(e => e.Id == id); n++) id = $"{baseId}-{n}";
+        return id;
+    }
+
+    private static bool IsStructurallyValid(AllowlistEntry e) =>
+        !string.IsNullOrWhiteSpace(e.Id) && !string.IsNullOrWhiteSpace(e.Target)
+        && (e.Kind == AllowlistKind.Url
+            ? Uri.TryCreate(e.Target, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps)
+            : !e.Target.StartsWith(@"\\", StringComparison.Ordinal) && Path.IsPathFullyQualified(e.Target));
+
+    private void Save() => JsonFile.Write(_path, _entries);
+}

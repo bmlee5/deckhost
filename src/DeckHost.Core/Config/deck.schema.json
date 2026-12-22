@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://deckhost.local/deck.schema.json",
+  "title": "DeckHost deck.json",
+  "type": "object",
+  "required": ["version", "defaultProfile", "profiles"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "defaultProfile": { "$ref": "#/$defs/id" },
+    "profiles": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/profile" }
+    },
+    "appProfiles": {
+      "type": "array",
+      "maxItems": 128,
+      "items": { "$ref": "#/$defs/appProfile" }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,47}$"
+    },
+    "profile": {
+      "type": "object",
+      "required": ["id", "name", "tiles"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 24 },
+        "tiles": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/tile" }
+        }
+      }
+    },
+    "tile": {
+      "type": "object",
+      "required": ["slot", "label", "action"],
+      "additionalProperties": false,
+      "properties": {
+        "slot": { "type": "integer", "minimum": 0, "maximum": 11 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 12 },
+        "action": { "$ref": "#/$defs/id" }
+      }
+    },
+    "appProfile": {
+      "type": "object",
+      "required": ["exe", "profile"],
+      "additionalProperties": false,
+      "properties": {
+        "exe": { "type": "string", "pattern": "^[^\\\\/:*?\"<>|]{1,64}\\.[eE][xX][eE]$" },
+        "profile": { "$ref": "#/$defs/id" }
+      }
+    }
+  }
+}

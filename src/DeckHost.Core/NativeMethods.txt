@@ -1,0 +1,8 @@
+// CsWin32 source-generated Win32 APIs (SPEC §1: no hand-written P/Invoke).
+// M1: path resolution + Authenticode
+CreateFile
+GetFinalPathNameByHandle
+WinVerifyTrust
+WINTRUST_DATA
+WINTRUST_FILE_INFO
+WINTRUST_ACTION_GENERIC_VERIFY_V2

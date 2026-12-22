@@ -1,0 +1,145 @@
+using System.Text.Json;
+using Json.Schema;
+
+namespace DeckHost.Core.Config;
+
+public sealed record DeckTile(int Slot, string Label, string Action);
+public sealed record DeckProfile(string Id, string Name, IReadOnlyList<DeckTile> Tiles);
+public sealed record AppProfileMapping(string Exe, string Profile);
+
+public sealed record DeckConfig(
+    int Version,
+    string DefaultProfile,
+    IReadOnlyList<DeckProfile> Profiles,
+    IReadOnlyList<AppProfileMapping>? AppProfiles)
+{
+    public static DeckConfig Empty { get; } = new(1, "default", [new DeckProfile("default", "Default", [])], []);
+}
+
+public sealed record DeckLoadResult(DeckConfig? Config, IReadOnlyList<string> Errors)
+{
+    public bool Ok => Config is not null;
+}
+
+/// <summary>
+/// Validates deck.json (SPEC §2): JSON Schema shape first, then cross-references —
+/// tiles may only reference allowlist IDs or built-in action IDs.
+/// </summary>
+public static class DeckConfigLoader
+{
+    private static readonly Lazy<JsonSchema> Schema = new(() =>
+    {
+        using var s = typeof(DeckConfigLoader).Assembly.GetManifestResourceStream("DeckHost.deck.schema.json")
+            ?? throw new InvalidOperationException("deck.schema.json resource missing");
+        using var reader = new StreamReader(s);
+        return JsonSchema.FromText(reader.ReadToEnd());
+    });
+
+    public static DeckLoadResult Load(string json, IReadOnlySet<string> knownActionIds)
+    {
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        }
+        catch (JsonException ex)
+        {
+            return Fail($"deck.json is not valid JSON (line {ex.LineNumber + 1}): {ex.Message}");
+        }
+
+        using (doc)
+        {
+            var eval = Schema.Value.Evaluate(doc.RootElement, new EvaluationOptions { OutputFormat = OutputFormat.List });
+            if (!eval.IsValid)
+            {
+                var schemaErrors = (eval.Details ?? [])
+                    .Where(d => d.Errors is { Count: > 0 })
+                    .SelectMany(d => d.Errors!.Select(e => $"{Location(d.InstanceLocation.ToString())}: {e.Value}"))
+                    .Distinct()
+                    .Take(20)
+                    .ToList();
+                return new DeckLoadResult(null, schemaErrors.Count > 0 ? schemaErrors : ["deck.json does not match the schema."]);
+            }
+
+            var config = doc.RootElement.Deserialize<DeckConfig>(JsonFile.Options)!;
+            var errors = CrossCheck(config, knownActionIds);
+            return errors.Count == 0 ? new DeckLoadResult(config, []) : new DeckLoadResult(null, errors);
+        }
+    }
+
+    private static List<string> CrossCheck(DeckConfig config, IReadOnlySet<string> known)
+    {
+        var errors = new List<string>();
+        var profileIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var p in config.Profiles)
+        {
+            if (!profileIds.Add(p.Id)) errors.Add($"Duplicate profile id '{p.Id}'.");
+            var slots = new HashSet<int>();
+            foreach (var t in p.Tiles)
+            {
+                if (!slots.Add(t.Slot)) errors.Add($"Profile '{p.Id}': slot {t.Slot} is used twice.");
+                if (!known.Contains(t.Action))
+                    errors.Add($"Profile '{p.Id}' slot {t.Slot}: unknown action '{t.Action}'. Add it to the allowlist in the Tray first.");
+            }
+        }
+        if (!profileIds.Contains(config.DefaultProfile))
+            errors.Add($"defaultProfile '{config.DefaultProfile}' does not exist.");
+
+        var exes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var m in config.AppProfiles ?? [])
+        {
+            if (!exes.Add(m.Exe)) errors.Add($"appProfiles: '{m.Exe}' is mapped twice.");
+            if (!profileIds.Contains(m.Profile)) errors.Add($"appProfiles: '{m.Exe}' maps to unknown profile '{m.Profile}'.");
+        }
+        return errors;
+    }
+
+    private static string Location(string pointer) => string.IsNullOrEmpty(pointer) ? "(root)" : pointer;
+
+    private static DeckLoadResult Fail(string error) => new(null, [error]);
+}
+
+/// <summary>Holds the live deck config; a failed reload keeps the last good config live.</summary>
+public sealed class DeckConfigService
+{
+    private readonly string _path;
+    private readonly Func<IReadOnlySet<string>> _knownActions;
+    private DeckConfig _current = DeckConfig.Empty;
+
+    public DeckConfigService(string path, Func<IReadOnlySet<string>> knownActions)
+    {
+        _path = path;
+        _knownActions = knownActions;
+    }
+
+    public DeckConfig Current => Volatile.Read(ref _current);
+    public string FilePath => _path;
+    public event Action<DeckConfig>? Reloaded;
+
+    public void EnsureFileExists()
+    {
+        if (File.Exists(_path)) return;
+        JsonFile.WriteText(_path, """
+            {
+              "version": 1,
+              "defaultProfile": "default",
+              "profiles": [
+                { "id": "default", "name": "Default", "tiles": [] }
+              ],
+              "appProfiles": []
+            }
+            """);
+    }
+
+    public DeckLoadResult Reload()
+    {
+        EnsureFileExists();
+        var result = DeckConfigLoader.Load(File.ReadAllText(_path), _knownActions());
+        if (result.Config is { } config)
+        {
+            Volatile.Write(ref _current, config);
+            Reloaded?.Invoke(config);
+        }
+        return result;
+    }
+}

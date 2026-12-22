@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeckHost debug</title>
+<link rel="stylesheet" href="debug.css">
+</head>
+<body>
+<main>
+  <h1>DeckHost debug</h1>
+
+  <section>
+    <h2>1. Pair</h2>
+    <p>Open pairing from the DeckHost tray icon, then enter the PIN.</p>
+    <input id="pin" type="tel" inputmode="numeric" maxlength="6" placeholder="6-digit PIN" autocomplete="off">
+    <button id="pair">Pair</button>
+    <button id="forget">Forget device</button>
+  </section>
+
+  <section>
+    <h2>2. Connect</h2>
+    <button id="connect">Connect</button>
+    <button id="disconnect">Disconnect</button>
+    <button id="echo">Send echo action</button>
+    <p>Status: <strong id="status">idle</strong> &middot; last ping: <span id="ping">-</span></p>
+  </section>
+
+  <section>
+    <h2>Log</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+<script src="debug.js"></script>
+</body>
+</html>
