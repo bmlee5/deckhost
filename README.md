@@ -88,10 +88,16 @@ Tray → **Pair a tablet...** opens pairing for 120 seconds and shows a 6-digit 
 
 ## Using the tablet
 
-The top strip shows the PC's time, the weather, CPU/RAM/disk, the profile chip, **NIGHT DIM** and a status badge. Below it are three tabs:
+The left column is a dashboard:
 
-- **DECK**: the 12 tiles of the current profile from `deck.json`. The profile follows the app in front of the PC. Tap the profile chip to lock it to the current profile (tap again to unlock).
-- **MIXER**: the microphone and every app that is playing audio, each with **-10%**, **+10%** and **MUTE**. Apps appear and disappear by themselves.
+- **Clock card**: the PC's name, a status dot and badge (LIVE, STALE, PC LOCKED, OFFLINE), the time with seconds, the date and the weather (high and low).
+- **System card**: CPU, memory and disk bars, plus live CPU and network graphs covering the last two minutes.
+- **Media card**: what is playing and in which app, previous / play-pause / next, master volume (mute, -10%, +10%) and a mic mute button.
+
+On the right are three tabs, the profile chip and **NIGHT DIM**:
+
+- **DECK**: the 12 tiles of the current profile from `deck.json`. The profile follows the app in front of the PC. Tap the profile chip to lock it to the current profile (tap again to unlock). App tiles show the app's real icon, taken from the approved program file. Other tiles get a colored icon for what they do.
+- **MIXER**: the microphone and every app that is playing audio (with its icon), each with **-10%**, **+10%** and **MUTE**. Apps appear and disappear by themselves.
 - **TOOLS**: Pomodoro (Focus, Reset, Skip), Night Dim, media controls, Mic, Lock PC, Sleep (on PCs that support it), Display Off and a weather refresh.
 
 An action fires when you lift your finger inside the tile. Slide off the tile to cancel. What the tile tells you:

@@ -14,7 +14,8 @@ public interface IMicController : IDisposable
     event Action? Changed;
 }
 
-public sealed record MixerEntry(string Key, string Name, float Volume, bool Muted);
+/// <summary>ExePath is for icons only (null for master/system or unreadable processes); never sent to the tablet.</summary>
+public sealed record MixerEntry(string Key, string Name, float Volume, bool Muted, string? ExePath = null);
 
 public interface IMixerController : IDisposable
 {
@@ -125,7 +126,7 @@ public sealed class WasapiMixer : IMixerController
     public const string MasterKey = "master";
     private const string SystemKey = "system";
     private readonly MMDeviceEnumerator _enumerator = new();
-    private readonly Dictionary<uint, (string Key, string Name)> _processNames = [];
+    private readonly Dictionary<uint, (string Key, string Name, string? Path)> _processNames = [];
 
     public IReadOnlyList<MixerEntry> Read()
     {
@@ -138,7 +139,7 @@ public sealed class WasapiMixer : IMixerController
         list.AddRange(Groups(device).Select(g =>
         {
             var vols = g.Value.Sessions;
-            return new MixerEntry(g.Key, g.Value.Name, vols.Max(s => s.SimpleAudioVolume.Volume), vols.All(s => s.SimpleAudioVolume.Mute));
+            return new MixerEntry(g.Key, g.Value.Name, vols.Max(s => s.SimpleAudioVolume.Volume), vols.All(s => s.SimpleAudioVolume.Mute), g.Value.Path);
         }).OrderBy(e => e.Key == SystemKey).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase));
         return list;
     }
@@ -178,40 +179,45 @@ public sealed class WasapiMixer : IMixerController
         catch (System.Runtime.InteropServices.COMException) { return null; }
     }
 
-    private Dictionary<string, (string Name, List<AudioSessionControl> Sessions)> Groups(MMDevice device)
+    private Dictionary<string, (string Name, string? Path, List<AudioSessionControl> Sessions)> Groups(MMDevice device)
     {
         var manager = device.AudioSessionManager;
         manager.RefreshSessions();
         var sessions = manager.Sessions;
-        var groups = new Dictionary<string, (string Name, List<AudioSessionControl> Sessions)>(StringComparer.Ordinal);
+        var groups = new Dictionary<string, (string Name, string? Path, List<AudioSessionControl> Sessions)>(StringComparer.Ordinal);
         for (var i = 0; i < sessions.Count; i++)
         {
             var s = sessions[i];
             if (s.State == NAudio.CoreAudioApi.Interfaces.AudioSessionState.AudioSessionStateExpired) continue;
-            var (key, name) = s.IsSystemSoundsSession ? (SystemKey, "System sounds") : Identify(s.GetProcessID);
+            var (key, name, path) = s.IsSystemSoundsSession ? (SystemKey, "System sounds", null) : Identify(s.GetProcessID);
             if (key.Length == 0) continue;
-            if (!groups.TryGetValue(key, out var g)) groups[key] = g = (name, []);
+            if (!groups.TryGetValue(key, out var g)) groups[key] = g = (name, path, []);
             g.Sessions.Add(s);
         }
         return groups;
     }
 
-    private (string Key, string Name) Identify(uint pid)
+    private (string Key, string Name, string? Path) Identify(uint pid)
     {
         lock (_processNames)
         {
             if (_processNames.TryGetValue(pid, out var cached)) return cached;
-            (string, string) result;
+            (string, string, string?) result;
             try
             {
                 using var p = Process.GetProcessById((int)pid);
                 var key = p.ProcessName.ToLowerInvariant();
-                string? name = null;
-                try { name = p.MainModule?.FileVersionInfo.FileDescription; } catch (Exception) { }
+                string? name = null, path = null;
+                try
+                {
+                    path = p.MainModule?.FileName;
+                    name = p.MainModule?.FileVersionInfo.FileDescription;
+                }
+                catch (Exception) { } // protected or elevated process
                 if (string.IsNullOrWhiteSpace(name) || name.Length > 24) name = Pretty(p.ProcessName);
-                result = (key, name);
+                result = (key, name, path);
             }
-            catch (ArgumentException) { result = ("", ""); } // process already gone
+            catch (ArgumentException) { result = ("", "", null); } // process already gone
             if (_processNames.Count > 256) _processNames.Clear();
             _processNames[pid] = result;
             return result;

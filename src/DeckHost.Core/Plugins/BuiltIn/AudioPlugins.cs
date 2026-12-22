@@ -79,8 +79,10 @@ public sealed class MicPlugin(Func<IMicController> createController) : DeckPlugi
 /// Per-app volume mixer (SPEC §3.3) on topic "mixer", polled every second (session volume changes have no
 /// cheap global notification). Actions take args {"key": "master" | "&lt;process&gt;"}.
 /// </summary>
-public sealed class MixerPlugin(Func<IMixerController> createController, TimeSpan? interval = null) : DeckPluginBase
+public sealed class MixerPlugin(Func<IMixerController> createController, TimeSpan? interval = null, IIconSource? icons = null) : DeckPluginBase
 {
+    private readonly Func<string, string?> _icon = IconCache.Cached(icons);
+    private readonly Dictionary<string, string> _icons = new(StringComparer.Ordinal);
     public const float Step = 0.10f;
     private readonly TimeSpan _interval = interval ?? TimeSpan.FromSeconds(1);
     private IMixerController? _mixer;
@@ -88,7 +90,7 @@ public sealed class MixerPlugin(Func<IMixerController> createController, TimeSpa
     private int _busy;
 
     public override PluginManifest Manifest { get; } = new("mixer", "Volume mixer");
-    public override IReadOnlyList<string> StateTopics { get; } = ["mixer"];
+    public override IReadOnlyList<string> StateTopics { get; } = ["mixer", "mixerIcons"];
 
     public override IReadOnlyList<DeckActionInfo> Actions { get; } =
     [
@@ -125,12 +127,30 @@ public sealed class MixerPlugin(Func<IMixerController> createController, TimeSpa
         IReadOnlyList<MixerEntry> entries;
         try { entries = _mixer?.Read() ?? []; }
         catch (Exception) { entries = []; }
+        PublishIcons(entries);
         PublishIfChanged("mixer", new
         {
             available = entries.Count > 0,
             entries = entries.Select(e => new { key = e.Key, name = e.Name, volume = Percent(e.Volume), muted = e.Muted }).ToArray(),
         });
         return entries;
+    }
+
+    /// <summary>Icons change rarely: only republished when an app with a new icon appears.</summary>
+    private void PublishIcons(IReadOnlyList<MixerEntry> entries)
+    {
+        var added = false;
+        lock (_icons)
+        {
+            foreach (var e in entries)
+            {
+                if (e.ExePath is null || _icons.ContainsKey(e.Key)) continue;
+                if (_icon(e.ExePath) is not { } uri) continue;
+                _icons[e.Key] = uri;
+                added = true;
+            }
+            if (added) Publish("mixerIcons", new Dictionary<string, string>(_icons));
+        }
     }
 
     private static int Percent(float v) => (int)MathF.Round(Math.Clamp(v, 0f, 1f) * 100f);

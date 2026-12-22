@@ -8,7 +8,10 @@
   const OFFLINE_AFTER_MS = 1500;    // socket closed
   const GHOST_CLICK_MS = 350;
   const SLOTS = 12;
+  const HISTORY = 60;               // sparkline points (2s apart = 2 minutes)
+  const ICON_PREFIX = 'data:image/png;base64,';
 
+  const Icons = window.DeckIcons;
   const $ = function (id) { return document.getElementById(id); };
   const now = function () { return performance.now(); };
 
@@ -52,10 +55,31 @@
     try { ws.send(JSON.stringify(frame)); return true; } catch (e) { return false; }
   }
 
-  // ---- tiles ----
+  // ---- DOM helpers ----
+  function setText(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+  function span(cls, text) {
+    const s = document.createElement('span');
+    s.className = cls;
+    s.textContent = text || '';
+    return s;
+  }
+  function div(cls) {
+    const d = document.createElement('div');
+    d.className = cls;
+    return d;
+  }
+  function setWidth(el, pct) {
+    const w = Math.max(0, Math.min(100, pct)) + '%';
+    if (el.style.width !== w) el.style.width = w;
+  }
+
+  // ---- tiles and buttons ----
   const tapEls = {};        // key -> element
   const handlers = {};      // key -> function
   const decorated = [];     // { el, id }
+  const iconTiles = [];     // { ico, id } : tiles whose icon may become a real app icon
 
   const tracker = new window.DeckCore.ActionTracker({
     send: send,
@@ -79,44 +103,92 @@
     if (status) setText(status, view.label || '');
   }
 
-  function setText(el, text) {
-    if (el.textContent !== text) el.textContent = text;
-  }
-
-  function span(cls, text) {
-    const s = document.createElement('span');
-    s.className = cls;
-    s.textContent = text || '';
-    return s;
-  }
-
-  function makeTile(key, label, actionId, args, extraClass) {
-    const el = document.createElement('button');
-    el.type = 'button';
-    el.className = 'tile tap' + (extraClass ? ' ' + extraClass : '');
+  function register(el, key, actionId, args) {
     el.dataset.key = key;
-    el.appendChild(span('label', label));
-    el.appendChild(span('sub', ''));
-    el.appendChild(span('status', ''));
     tapEls[key] = el;
     if (actionId) {
       handlers[key] = function () { tracker.tap(key, actionId, args); };
       decorated.push({ el: el, id: actionId });
     }
     render(key, tracker.view(key));
+  }
+
+  function validIcon(uri) {
+    return typeof uri === 'string' && uri.length > ICON_PREFIX.length + 16 && uri.indexOf(ICON_PREFIX) === 0;
+  }
+
+  function appIcon(actionId) {
+    const icons = topics.appIcons;
+    const uri = icons && icons[actionId];
+    return validIcon(uri) ? uri : null;
+  }
+
+  /** Paint an .ico box: a real app icon when the PC sent one, otherwise a glyph on a gradient. */
+  function paintIcon(ico, actionId, imageUri, glyphOverride) {
+    if (imageUri) {
+      let img = ico.querySelector('img');
+      if (!img) {
+        ico.textContent = '';
+        img = document.createElement('img');
+        img.alt = '';
+        ico.appendChild(img);
+      }
+      if (img.src !== imageUri) img.src = imageUri;
+      ico.classList.add('is-image');
+      return;
+    }
+    const style = Icons.styleFor(actionId);
+    const name = glyphOverride || style[0];
+    let svg = ico.querySelector('svg');
+    if (!svg) {
+      ico.textContent = '';
+      svg = Icons.glyph(name);
+      ico.appendChild(svg);
+    } else {
+      Icons.setGlyph(svg, name);
+    }
+    ico.classList.remove('is-image');
+    const bg = Icons.gradient(style[1]);
+    if (ico.style.background !== bg) ico.style.background = bg;
+  }
+
+  function makeTile(key, label, actionId, args, extraClass) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'tile tap' + (extraClass ? ' ' + extraClass : '');
+    const ico = div('ico');
+    paintIcon(ico, actionId || key, actionId ? appIcon(actionId) : null);
+    el.appendChild(ico);
+    el.appendChild(span('label', label));
+    el.appendChild(span('sub', ''));
+    el.appendChild(span('status', ''));
+    if (actionId) iconTiles.push({ ico: ico, id: actionId });
+    register(el, key, actionId, args);
     return el;
   }
 
-  function makeLocalTile(key, label, fn, extraClass) {
-    const el = makeTile(key, label, null, null, extraClass);
+  function makeLocalTile(key, label, glyphName, fn) {
+    const el = makeTile(key, label, null, null, '');
+    paintIcon(el.querySelector('.ico'), glyphName === 'moon' ? 'power.sleep' : key, null, glyphName);
     handlers[key] = fn;
     return el;
   }
 
-  function emptyTile() {
-    const el = document.createElement('div');
-    el.className = 'tile is-empty';
+  /** Compact icon-only button (media card, volume, mixer rows). */
+  function makeBtn(key, glyphName, actionId, args, extraClass) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'btn tap' + (extraClass ? ' ' + extraClass : '');
+    el.appendChild(Icons.glyph(glyphName));
+    el.appendChild(span('label', ''));
+    el.appendChild(span('sub', ''));
+    el.appendChild(span('status', ''));
+    register(el, key, actionId, args);
     return el;
+  }
+
+  function emptyTile() {
+    return div('tile is-empty');
   }
 
   function dropKeys(prefix) {
@@ -126,6 +198,17 @@
     for (let i = decorated.length - 1; i >= 0; i--) {
       if (decorated[i].el.dataset.key.indexOf(prefix) === 0) decorated.splice(i, 1);
     }
+    for (let i = iconTiles.length - 1; i >= 0; i--) {
+      if (!document.body.contains(iconTiles[i].ico) || (iconTiles[i].ico.parentNode.dataset.key || '').indexOf(prefix) === 0) iconTiles.splice(i, 1);
+    }
+  }
+
+  function refreshAppIcons() {
+    for (let i = 0; i < iconTiles.length; i++) {
+      const t = iconTiles[i];
+      paintIcon(t.ico, t.id, appIcon(t.id));
+    }
+    decorateAll();
   }
 
   // ---- DECK: every profile pre-rendered as a layer, switched by class ----
@@ -151,8 +234,7 @@
     const actions = catalogById();
 
     deck.profiles.forEach(function (profile) {
-      const layer = document.createElement('div');
-      layer.className = 'layer';
+      const layer = div('layer');
       layer.dataset.profile = profile.id;
       const bySlot = {};
       (profile.tiles || []).forEach(function (t) { bySlot[t.slot] = t; });
@@ -198,11 +280,11 @@
     }
     const locked = !!(topics.profile && topics.profile.locked);
     const chip = $('profileChip');
-    setText(chip.querySelector('.label'), (locked ? 'LOCKED: ' : '') + name.toUpperCase());
+    setText(chip.querySelector('.label'), (locked ? 'PINNED: ' : '') + name.toUpperCase());
     chip.classList.toggle('is-on', locked);
   }
 
-  // ---- tile decorations from host state (never optimistic) ----
+  // ---- decorations from host state (never optimistic) ----
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   function mmss(ms) {
     const s = Math.max(0, Math.round(ms / 1000));
@@ -227,9 +309,11 @@
       case 'mic.unmute':
         if (!mic || !mic.available) return { sub: 'NO MIC' };
         return mic.muted ? { sub: 'MUTED', on: true } : { sub: 'LIVE' };
-      case 'media.playPause':
-        if (!media || !media.available) return { sub: 'NOTHING ON' };
-        return { sub: media.title || (media.playing ? 'PLAYING' : 'PAUSED'), active: media.playing };
+      case 'media.playPause': {
+        const playing = !!(media && media.available && media.playing);
+        if (!media || !media.available) return { sub: 'NOTHING ON', glyph: 'play' };
+        return { sub: media.title || (playing ? 'PLAYING' : 'PAUSED'), active: playing, glyph: playing ? 'pause' : 'play' };
+      }
       case 'media.next':
         return { disabled: !!media && media.available && !media.canNext };
       case 'media.prev':
@@ -263,47 +347,236 @@
       d.el.classList.toggle('is-on', !!info.on);
       d.el.classList.toggle('is-active-state', !!info.active);
       if (info.disabled !== undefined) d.el.classList.toggle('is-disabled', !!info.disabled);
+      if (info.glyph) {
+        const svg = d.el.querySelector('svg');
+        if (svg && !(d.el.querySelector('.ico') && d.el.querySelector('.ico').classList.contains('is-image'))) Icons.setGlyph(svg, info.glyph);
+      }
     }
   }
 
-  // ---- MIXER: mic row + one row per app; tap-only, static fill bars ----
+  // ---- left column: clock, weather, system, media ----
+  let tzOffsetMin = null;
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function renderClock() {
+    const t = hostNow() + (tzOffsetMin === null ? -new Date().getTimezoneOffset() : tzOffsetMin) * 60000;
+    const d = new Date(t);
+    const h = d.getUTCHours();
+    setText($('clock'), ((h + 11) % 12 + 1) + ':' + pad2(d.getUTCMinutes()));
+    setText($('clockSec'), pad2(d.getUTCSeconds()));
+    setText($('ampm'), h < 12 ? 'AM' : 'PM');
+    setText($('date'), DAYS[d.getUTCDay()] + ', ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCDate() + ', ' + d.getUTCFullYear());
+  }
+
+  let wxGlyph = null;
+  function renderWeather() {
+    const w = topics.weather;
+    const box = $('wxBox');
+    const iconBox = $('wxIcon');
+    if (!w || !w.available) {
+      setText($('weather'), '--');
+      setText($('wxDesc'), w && w.stale ? 'WEATHER STALE' : (w && w.location) || 'Weather');
+      setText($('wxHiLo'), '');
+      box.classList.toggle('is-stale', !!(w && w.stale));
+      return;
+    }
+    const name = Icons.weatherGlyph(w.code, w.isDay);
+    if (name !== wxGlyph) {
+      wxGlyph = name;
+      iconBox.textContent = '';
+      iconBox.appendChild(Icons.glyph(name));
+      iconBox.classList.toggle('is-cloud', name !== 'sun');
+    }
+    setText($('weather'), Math.round(w.temp) + '\u00B0');
+    setText($('wxDesc'), w.stale ? 'WEATHER STALE' : w.condition);
+    const hi = typeof w.high === 'number' ? 'H ' + Math.round(w.high) + '\u00B0' : '';
+    const lo = typeof w.low === 'number' ? 'L ' + Math.round(w.low) + '\u00B0' : '';
+    setText($('wxHiLo'), (hi + '  ' + lo).trim() || w.location || '');
+    box.classList.toggle('is-stale', !!w.stale);
+  }
+
+  const cpuHist = [];
+  const downHist = [];
+  const upHist = [];
+  let lastSystem = null;
+
+  function push(arr, v) {
+    while (arr.length < HISTORY - 1) arr.push(v);   // a flat line right away instead of an empty chart
+    arr.push(v);
+    if (arr.length > HISTORY) arr.shift();
+  }
+
+  function rate(bytes) {
+    if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + ' MB/s';
+    if (bytes >= 1024) return Math.round(bytes / 1024) + ' KB/s';
+    return Math.round(bytes) + ' B/s';
+  }
+
+  function points(values, max) {
+    const n = values.length;
+    if (n === 0) return '';
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const x = n === 1 ? 100 : (i / (HISTORY - 1)) * 100 + (HISTORY - n) / (HISTORY - 1) * 100;
+      const y = 30 - Math.max(0, Math.min(1, values[i] / max)) * 28 - 1;
+      out.push(x.toFixed(1) + ',' + y.toFixed(1));
+    }
+    return out.join(' ');
+  }
+
+  function spark(holder, series) {
+    let svg = holder.firstChild;
+    if (!svg) {
+      svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 100 30');
+      svg.setAttribute('preserveAspectRatio', 'none');
+      holder.appendChild(svg);
+    }
+    while (svg.childNodes.length < series.length) svg.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'polyline'));
+    for (let i = 0; i < series.length; i++) {
+      const s = series[i];
+      const line = svg.childNodes[i];
+      line.setAttribute('class', s.cls);
+      let pts = points(s.values, s.max);
+      if (s.area && pts) {
+        const first = pts.split(' ')[0].split(',')[0];
+        const last = pts.split(' ').slice(-1)[0].split(',')[0];
+        pts = first + ',30 ' + pts + ' ' + last + ',30';
+      }
+      line.setAttribute('points', pts);
+    }
+  }
+
+  function renderSystem() {
+    const s = topics.system;
+    if (!s || !s.available) {
+      setText($('cpuVal'), '--');
+      return;
+    }
+    if (s !== lastSystem) {
+      lastSystem = s;
+      push(cpuHist, s.cpu);
+      push(downHist, s.netDown);
+      push(upHist, s.netUp);
+    }
+    setText($('cpuVal'), Math.round(s.cpu) + '%');
+    setWidth($('cpuBar'), s.cpu);
+    setText($('ramVal'), Math.round(s.ram) + '%  \u00B7  ' + s.ramUsedGb.toFixed(1) + ' / ' + Math.round(s.ramTotalGb) + ' GB');
+    setWidth($('ramBar'), s.ram);
+    setText($('diskVal'), Math.round(s.disk) + '% active');
+    setWidth($('diskBar'), s.disk);
+    setText($('netVal'), '\u2193 ' + rate(s.netDown) + '   \u2191 ' + rate(s.netUp));
+    spark($('cpuSpark'), [
+      { cls: 'area cpu-area', values: cpuHist, max: 100, area: true },
+      { cls: 'line cpu-line', values: cpuHist, max: 100 }
+    ]);
+    const netMax = Math.max(16384, Math.max.apply(null, downHist.concat(upHist)) * 1.15);
+    spark($('netSpark'), [
+      { cls: 'line down-line', values: downHist, max: netMax },
+      { cls: 'line up-line', values: upHist, max: netMax }
+    ]);
+  }
+
+  function buildMediaCard() {
+    const controls = $('mediaControls');
+    controls.appendChild(makeBtn('side:prev', 'prev', 'media.prev'));
+    controls.appendChild(makeBtn('side:play', 'play', 'media.playPause', null, 'is-primary'));
+    controls.appendChild(makeBtn('side:next', 'next', 'media.next'));
+
+    const row = $('volumeRow');
+    row.appendChild(makeBtn('side:volMute', 'speaker', 'mixer.mute', { key: 'master' }));
+    row.appendChild(makeBtn('side:volDown', 'minus', 'mixer.down', { key: 'master' }));
+    const vol = div('vol');
+    const bar = div('bar');
+    const fill = div('fill');
+    fill.id = 'volFill';
+    bar.appendChild(fill);
+    vol.appendChild(bar);
+    const val = div('vol-val');
+    val.id = 'volVal';
+    vol.appendChild(val);
+    vol.id = 'vol';
+    row.appendChild(vol);
+    row.appendChild(makeBtn('side:volUp', 'plus', 'mixer.up', { key: 'master' }));
+    row.appendChild(makeBtn('side:mic', 'mic', 'mic.toggle'));
+  }
+
+  function renderMedia() {
+    const m = topics.media;
+    const playing = !!(m && m.available && m.playing);
+    setText($('mediaApp'), m && m.available && m.app ? m.app : 'Media');
+    setText($('mediaState'), !m || !m.available ? 'Idle' : playing ? 'Playing' : 'Paused');
+    setText($('mediaTitle'), m && m.available && m.title ? m.title : 'Nothing playing');
+    setText($('mediaArtist'), m && m.available && m.artist ? m.artist : '');
+  }
+
+  function renderVolume() {
+    const entries = (topics.mixer && topics.mixer.entries) || [];
+    let master = null;
+    for (let i = 0; i < entries.length; i++) if (entries[i].key === 'master') master = entries[i];
+    const vol = $('vol');
+    if (!vol) return;
+    if (!master) {
+      setText($('volVal'), 'No output device');
+      setWidth($('volFill'), 0);
+      return;
+    }
+    setWidth($('volFill'), master.volume);
+    setText($('volVal'), (master.muted ? 'Muted \u00B7 ' : 'Volume ') + master.volume + '%');
+    vol.classList.toggle('is-muted', !!master.muted);
+    const muteBtn = tapEls['side:volMute'];
+    if (muteBtn) {
+      Icons.setGlyph(muteBtn.querySelector('svg'), master.muted ? 'speakerOff' : 'speaker');
+      muteBtn.classList.toggle('is-on', !!master.muted);
+    }
+  }
+
+  // ---- MIXER tab ----
   let mixerSig = null;
-  const mixerRows = {};   // key -> { row, fill, value, mute }
+  const mixerRows = {};   // key -> { row, fill, value, mute, ico }
+
+  function mixerIcon(ico, key, glyphName) {
+    const icons = topics.mixerIcons;
+    const uri = icons && icons[key];
+    if (validIcon(uri)) { paintIcon(ico, 'app.' + key, uri); return; }
+    paintIcon(ico, key === 'master' ? 'power.displayOff' : 'url.' + key, null, glyphName);
+  }
 
   function buildMicRow(panel) {
-    const row = document.createElement('div');
-    row.className = 'mrow mic stale-dim';
-    const info = document.createElement('div');
-    info.className = 'info';
-    info.appendChild(span('name', 'MICROPHONE'));
+    const row = div('card mrow mic stale-dim');
+    const ico = div('ico');
+    paintIcon(ico, 'mic.toggle', null);
+    row.appendChild(ico);
+    const info = div('info');
+    info.appendChild(span('name', 'Microphone'));
     info.appendChild(span('value', ''));
     row.appendChild(info);
-    row.appendChild(makeTile('mx:mic', 'MUTE', 'mic.toggle', null, ''));
+    row.appendChild(makeBtn('mx:mic', 'mic', 'mic.toggle'));
     panel.appendChild(row);
     mixerRows.$mic = { row: row, value: info.querySelector('.value'), mute: tapEls['mx:mic'] };
   }
 
   function buildAppRow(panel, entry) {
-    const row = document.createElement('div');
-    row.className = 'mrow stale-dim';
-    const info = document.createElement('div');
-    info.className = 'info';
+    const row = div('card mrow stale-dim');
+    const ico = div('ico');
+    mixerIcon(ico, entry.key, entry.key === 'master' ? 'speaker' : entry.key === 'system' ? 'bolt' : 'apps');
+    row.appendChild(ico);
+    const info = div('info');
     info.appendChild(span('name', entry.name));
-    const bar = document.createElement('div');
-    bar.className = 'bar';
-    const fill = document.createElement('div');
-    fill.className = 'fill';
+    const bar = div('bar');
+    const fill = div('fill');
     bar.appendChild(fill);
     info.appendChild(bar);
     info.appendChild(span('value', ''));
     row.appendChild(info);
     const args = { key: entry.key };
-    row.appendChild(makeTile('mx:down:' + entry.key, '-10%', 'mixer.down', args, ''));
-    row.appendChild(makeTile('mx:up:' + entry.key, '+10%', 'mixer.up', args, ''));
-    const mute = makeTile('mx:mute:' + entry.key, 'MUTE', 'mixer.mute', args, '');
+    row.appendChild(makeBtn('mx:down:' + entry.key, 'minus', 'mixer.down', args));
+    row.appendChild(makeBtn('mx:up:' + entry.key, 'plus', 'mixer.up', args));
+    const mute = makeBtn('mx:mute:' + entry.key, 'speaker', 'mixer.mute', args);
     row.appendChild(mute);
     panel.appendChild(row);
-    mixerRows[entry.key] = { row: row, fill: fill, value: info.querySelector('.value'), mute: mute };
+    mixerRows[entry.key] = { row: row, fill: fill, value: info.querySelector('.value'), mute: mute, ico: ico };
   }
 
   function renderMixer() {
@@ -324,19 +597,27 @@
     const mic = topics.mic || {};
     const m = mixerRows.$mic;
     if (m) {
-      setText(m.value, mic.available ? (mic.muted ? 'MUTED' : 'LIVE') + (mic.device ? ' \u00B7 ' + mic.device : '') : 'No microphone');
+      setText(m.value, mic.available ? (mic.muted ? 'MUTED' : 'Live') + (mic.device ? ' \u00B7 ' + mic.device : '') : 'No microphone');
       m.row.classList.toggle('is-muted', !!mic.muted);
-      setText(m.mute.querySelector('.label'), mic.muted ? 'UNMUTE' : 'MUTE');
+      m.mute.classList.toggle('is-on', !!mic.muted);
     }
     entries.forEach(function (e) {
       const r = mixerRows[e.key];
       if (!r) return;
       const vol = Math.max(0, Math.min(100, e.volume | 0));
-      const width = vol + '%';
-      if (r.fill.style.width !== width) r.fill.style.width = width;
+      setWidth(r.fill, vol);
       setText(r.value, (e.muted ? 'MUTED \u00B7 ' : '') + vol + '%');
       r.row.classList.toggle('is-muted', !!e.muted);
-      setText(r.mute.querySelector('.label'), e.muted ? 'UNMUTE' : 'MUTE');
+      Icons.setGlyph(r.mute.querySelector('svg'), e.muted ? 'speakerOff' : 'speaker');
+      r.mute.classList.toggle('is-on', !!e.muted);
+    });
+    renderVolume();
+  }
+
+  function refreshMixerIcons() {
+    Object.keys(mixerRows).forEach(function (k) {
+      const r = mixerRows[k];
+      if (r.ico) mixerIcon(r.ico, k, k === 'master' ? 'speaker' : k === 'system' ? 'bolt' : 'apps');
     });
   }
 
@@ -346,7 +627,7 @@
     p.appendChild(makeTile('tools:focus', 'Focus', 'pomodoro.toggle'));
     p.appendChild(makeTile('tools:reset', 'Reset', 'pomodoro.reset'));
     p.appendChild(makeTile('tools:skip', 'Skip', 'pomodoro.skip'));
-    p.appendChild(makeLocalTile('tools:dim', 'Night Dim', toggleDim));
+    p.appendChild(makeLocalTile('tools:dim', 'Night Dim', 'moon', toggleDim));
     p.appendChild(makeTile('tools:prev', 'Prev', 'media.prev'));
     p.appendChild(makeTile('tools:play', 'Play/Pause', 'media.playPause'));
     p.appendChild(makeTile('tools:next', 'Next', 'media.next'));
@@ -357,34 +638,7 @@
     p.appendChild(makeTile('tools:weather', 'Weather', 'weather.refresh'));
   }
 
-  // ---- status strip ----
-  let tzOffsetMin = null;
-
-  function renderClock() {
-    const t = hostNow() + (tzOffsetMin === null ? -new Date().getTimezoneOffset() : tzOffsetMin) * 60000;
-    const d = new Date(t);
-    const h = d.getUTCHours();
-    setText($('clock'), ((h + 11) % 12 + 1) + ':' + pad2(d.getUTCMinutes()) + (h < 12 ? ' AM' : ' PM'));
-  }
-
-  function renderWeather() {
-    const w = topics.weather;
-    const el = $('weather');
-    if (!w || !w.available) {
-      setText(el, w && w.stale ? 'WEATHER STALE' : '--');
-      el.classList.toggle('is-stale', !!(w && w.stale));
-      return;
-    }
-    setText(el, Math.round(w.temp) + '\u00B0' + w.unit + ' ' + w.condition + (w.stale ? ' \u00B7 WEATHER STALE' : ''));
-    el.classList.toggle('is-stale', !!w.stale);
-  }
-
-  function renderSystem() {
-    const s = topics.system;
-    if (!s || !s.available) { setText($('sys'), ''); return; }
-    setText($('sys'), 'CPU ' + Math.round(s.cpu) + '%  RAM ' + Math.round(s.ram) + '%  DSK ' + Math.round(s.disk) + '%');
-  }
-
+  // ---- status ----
   let lastBadge = '';
   let lastStale = null;
   let lastLocked = null;
@@ -407,6 +661,7 @@
       const b = $('badge');
       b.textContent = text;
       b.className = 'badge' + (cls ? ' ' + cls : '');
+      $('dot').className = 'dot' + (!open ? '' : cls ? ' is-warn' : ' is-live');
       document.body.classList.toggle('is-offline', !open);
     }
 
@@ -455,6 +710,12 @@
         buildDeck();
         decorateAll();
         break;
+      case 'appIcons':
+        refreshAppIcons();
+        break;
+      case 'mixerIcons':
+        refreshMixerIcons();
+        break;
       case 'profile':
         selectProfile();
         decorateAll('profile.lock');
@@ -465,10 +726,15 @@
         decorateAll();
         break;
       case 'media':
-      case 'power':
-      case 'weather':
+        renderMedia();
         decorateAll();
-        if (topic === 'weather') renderWeather();
+        break;
+      case 'power':
+        decorateAll();
+        break;
+      case 'weather':
+        renderWeather();
+        decorateAll();
         break;
       case 'pomodoro':
         decorateAll();
@@ -479,6 +745,7 @@
         break;
       case 'host':
         tzOffsetMin = topics.host ? topics.host.tzOffsetMin : null;
+        setText($('hostName'), topics.host && topics.host.name ? topics.host.name : 'DeckHost');
         renderClock();
         renderStatus();
         break;
@@ -486,7 +753,7 @@
   }
 
   function renderAll() {
-    ['deck', 'profile', 'mic', 'weather', 'pomodoro', 'system', 'host'].forEach(onTopic);
+    ['deck', 'appIcons', 'profile', 'mic', 'mixerIcons', 'media', 'weather', 'pomodoro', 'system', 'host'].forEach(onTopic);
     renderClock();
   }
 
@@ -665,15 +932,22 @@
     });
   }
 
+  function chipContent(el, glyphName, text) {
+    el.textContent = '';
+    el.appendChild(Icons.glyph(glyphName));
+    el.appendChild(span('label', text));
+    el.appendChild(span('status', ''));
+  }
+
   function registerStatic() {
     const chip = $('profileChip');
-    chip.textContent = '';
-    chip.appendChild(span('label', 'DEFAULT'));
-    chip.appendChild(span('status', ''));
+    chipContent(chip, 'pin', 'DEFAULT');
     tapEls['strip:profile'] = chip;
     handlers['strip:profile'] = function () { tracker.tap('strip:profile', 'profile.lock'); };
 
-    tapEls['local:dim'] = $('dimChip');
+    const dim = $('dimChip');
+    chipContent(dim, 'moon', 'NIGHT DIM');
+    tapEls['local:dim'] = dim;
     handlers['local:dim'] = toggleDim;
     ['deck', 'mixer', 'tools'].forEach(function (t) {
       const el = document.querySelector('[data-key="local:tab:' + t + '"]');
@@ -792,8 +1066,10 @@
 
   // ---- start ----
   registerStatic();
+  buildMediaCard();
   buildTools();
   renderMixer();
+  renderMedia();
   applyDim();
   lockHeight();
   keepAwake();

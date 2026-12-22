@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
 using DeckHost.Core.Allowlist;
+using DeckHost.Core.Platform;
 using Microsoft.Extensions.Logging;
 
 namespace DeckHost.Core.Plugins.BuiltIn;
@@ -51,16 +52,44 @@ public sealed class LauncherPlugin : DeckPluginBase
     private const int ErrorElevationRequired = 740;
     private readonly AllowlistStore _store;
     private readonly IProcessLauncher _launcher;
+    private readonly Func<string, string?> _icon;
+    private int _iconGeneration;
 
-    public LauncherPlugin(AllowlistStore store, IProcessLauncher launcher)
+    public LauncherPlugin(AllowlistStore store, IProcessLauncher launcher, IIconSource? icons = null)
     {
         _store = store;
         _launcher = launcher;
-        _store.Changed += RaiseActionsChanged;
+        _icon = IconCache.Cached(icons);
+        _store.Changed += OnStoreChanged;
+    }
+
+    /// <summary>Completes when the latest icon refresh has been published; for tests.</summary>
+    internal Task IconsReady { get; private set; } = Task.CompletedTask;
+
+    protected override void OnInitialize() => RefreshIcons();
+
+    private void OnStoreChanged()
+    {
+        RaiseActionsChanged();
+        RefreshIcons();
+    }
+
+    /// <summary>App icons keyed by action id, extracted off the caller's thread.</summary>
+    private void RefreshIcons()
+    {
+        var generation = Interlocked.Increment(ref _iconGeneration);
+        var apps = _store.List().Where(e => e.Kind == AllowlistKind.App).ToArray();
+        IconsReady = Task.Run(() =>
+        {
+            var icons = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var e in apps)
+                if (_icon(e.Target) is { } uri) icons[e.Id] = uri;
+            if (generation == Volatile.Read(ref _iconGeneration)) Publish("appIcons", icons);
+        });
     }
 
     public override PluginManifest Manifest { get; } = new("launcher", "Launchers");
-    public override IReadOnlyList<string> StateTopics { get; } = [];
+    public override IReadOnlyList<string> StateTopics { get; } = ["appIcons"];
 
     public override IReadOnlyList<DeckActionInfo> Actions =>
         _store.List().Where(IsLaunch).Select(e => new DeckActionInfo(e.Id, e.Label)).ToArray();
@@ -100,5 +129,5 @@ public sealed class LauncherPlugin : DeckPluginBase
         }
     }
 
-    public override void Dispose() => _store.Changed -= RaiseActionsChanged;
+    public override void Dispose() => _store.Changed -= OnStoreChanged;
 }

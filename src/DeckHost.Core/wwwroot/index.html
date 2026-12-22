@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#16181c">
 <meta name="color-scheme" content="dark">
 <title>DeckHost</title>
 <link rel="manifest" href="manifest.json">
@@ -13,33 +13,83 @@
 </head>
 <body class="is-offline">
 <div id="app" class="app hidden">
-  <header class="strip">
-    <span id="clock" class="clock">--:--</span>
-    <span id="weather" class="weather">--</span>
-    <span id="sys" class="sys">CPU --</span>
-    <span class="spacer"></span>
-    <button id="profileChip" class="chip tap" data-key="strip:profile" type="button">DEFAULT</button>
-    <button id="dimChip" class="chip tap" data-key="local:dim" type="button">NIGHT DIM</button>
-    <span id="badge" class="badge">OFFLINE</span>
-  </header>
-  <main class="panels">
-    <section id="panel-deck" class="panel is-active"></section>
-    <section id="panel-mixer" class="panel mixer"></section>
-    <section id="panel-tools" class="panel grid"></section>
-  </main>
-  <nav class="tabs">
-    <button class="tab tap is-active" data-key="local:tab:deck" type="button">DECK</button>
-    <button class="tab tap" data-key="local:tab:mixer" type="button">MIXER</button>
-    <button class="tab tap" data-key="local:tab:tools" type="button">TOOLS</button>
-  </nav>
+  <aside class="side">
+    <section class="card clock-card">
+      <div class="host-row">
+        <span id="dot" class="dot"></span>
+        <span id="hostName" class="host-name">DeckHost</span>
+        <span id="badge" class="badge">OFFLINE</span>
+      </div>
+      <div class="clock-body">
+        <div class="clock-col">
+          <div class="clock-line"><span id="clock" class="clock">--:--</span><span id="clockSec" class="clock-sec"></span><span id="ampm" class="ampm"></span></div>
+          <div id="date" class="date"></div>
+        </div>
+        <div id="wxBox" class="wx">
+          <div class="wx-top"><span id="wxIcon" class="wx-icon"></span><span id="weather" class="wx-temp">--</span></div>
+          <div id="wxDesc" class="wx-desc"></div>
+          <div id="wxHiLo" class="wx-hilo"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card sys-card">
+      <div class="card-head"><span class="card-title">System</span><span id="sysNote" class="card-note"></span></div>
+      <div class="meter">
+        <div class="meter-row"><span class="meter-name">CPU</span><span id="cpuVal" class="meter-val">--</span></div>
+        <div class="bar"><div id="cpuBar" class="fill cpu"></div></div>
+        <div id="cpuSpark" class="spark"></div>
+      </div>
+      <div class="meter">
+        <div class="meter-row"><span class="meter-name">Memory</span><span id="ramVal" class="meter-val">--</span></div>
+        <div class="bar"><div id="ramBar" class="fill ram"></div></div>
+      </div>
+      <div class="meter">
+        <div class="meter-row"><span class="meter-name">Disk</span><span id="diskVal" class="meter-val">--</span></div>
+        <div class="bar"><div id="diskBar" class="fill disk"></div></div>
+      </div>
+      <div class="meter">
+        <div class="meter-row"><span class="meter-name">Network</span><span id="netVal" class="meter-val">--</span></div>
+        <div id="netSpark" class="spark"></div>
+      </div>
+    </section>
+
+    <section class="card media-card stale-dim">
+      <div class="card-head"><span id="mediaApp" class="card-title">Media</span><span id="mediaState" class="card-note"></span></div>
+      <div id="mediaTitle" class="media-title">Nothing playing</div>
+      <div id="mediaArtist" class="media-artist"></div>
+      <div id="mediaControls" class="media-controls"></div>
+      <div id="volumeRow" class="volume-row"></div>
+    </section>
+  </aside>
+
+  <div class="main">
+    <nav class="topbar">
+      <div class="tabs">
+        <button class="tab tap is-active" data-key="local:tab:deck" type="button">DECK</button>
+        <button class="tab tap" data-key="local:tab:mixer" type="button">MIXER</button>
+        <button class="tab tap" data-key="local:tab:tools" type="button">TOOLS</button>
+      </div>
+      <span class="spacer"></span>
+      <button id="profileChip" class="chip tap" data-key="strip:profile" type="button">DEFAULT</button>
+      <button id="dimChip" class="chip tap" data-key="local:dim" type="button">NIGHT DIM</button>
+    </nav>
+    <main class="panels">
+      <section id="panel-deck" class="panel is-active"></section>
+      <section id="panel-mixer" class="panel mixer"></section>
+      <section id="panel-tools" class="panel grid"></section>
+    </main>
+  </div>
 </div>
 
 <div id="pair" class="screen hidden">
-  <h1>Pair Device</h1>
-  <p>On the PC, open the DeckHost tray menu and choose <strong>Pair a tablet...</strong>, then enter the 6-digit PIN.</p>
-  <input id="pin" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="PIN">
-  <button id="pairBtn" class="primary tap" data-key="local:pair" type="button">PAIR</button>
-  <p id="pairMsg" class="msg"></p>
+  <div class="pair-card">
+    <h1>Pair Device</h1>
+    <p>On the PC, open the DeckHost tray menu and choose <strong>Pair a tablet...</strong>, then enter the 6-digit PIN.</p>
+    <input id="pin" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="PIN">
+    <button id="pairBtn" class="primary tap" data-key="local:pair" type="button">PAIR</button>
+    <p id="pairMsg" class="msg"></p>
+  </div>
 </div>
 
 <div id="veil" class="veil hidden">
@@ -54,6 +104,7 @@
 
 <div id="dim" class="dim hidden"></div>
 
+<script src="icons.js"></script>
 <script src="core.js"></script>
 <script src="app.js"></script>
 </body>

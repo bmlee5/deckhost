@@ -84,12 +84,13 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
         registry.Add(new DebugPlugin());
         registry.Add(new SystemPlugin(() => new PdhSystemSampler()));
         registry.Add(_weather);
-        registry.Add(new LauncherPlugin(_allowlist, new WindowsProcessLauncher()));
+        var icons = new ExeIconSource();
+        registry.Add(new LauncherPlugin(_allowlist, new WindowsProcessLauncher(), icons));
         registry.Add(new PomodoroPlugin(() => _settings.Current.Pomodoro));
         registry.Add(_power);
         registry.Add(new InputPlugin(_allowlist, new Win32Clipboard(() => _hiddenWindow.Handle)));
         registry.Add(new MicPlugin(() => new WasapiMic()));
-        registry.Add(new MixerPlugin(() => new WasapiMixer()));
+        registry.Add(new MixerPlugin(() => new WasapiMixer(), icons: icons));
         registry.Add(new MediaPlugin(async () => await SmtcMedia.CreateAsync()));
         registry.Add(new ProfilePlugin(_deck, _foreground, foregroundProbe));
 

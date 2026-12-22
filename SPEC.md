@@ -1,7 +1,8 @@
 # DeckHost — Specification
 
-**Spec rev 2.0 · Product v1**
+**Spec rev 2.1 · Product v1**
 
+_Rev 2.1: dashboard redesign. Graphite glass theme replaces pure black (the tablet is LCD, so no burn-in concern); a side column (clock with seconds, weather, system meters with CPU/network sparklines, now-playing with transport and master volume) sits beside the tabbed 4×3 grid; tiles show the real app icon from the PC's executable (ppIcons, mixerIcons topics, PNG data URIs only, exe paths never sent) or a colored built-in glyph._
 _Rev 2.0 (M4 build): tablet client shipped. A CHECK PC tile is always dismiss-only on the next tap (never re-fires), whether or not the host restarted; an unanswered TAP AGAIN is dropped when the socket closes; the client registers an action before sending it; a 4409 (opened in another tab) stops auto-reconnect until tapped. M4 browser checks are automated (headless Chrome over CDP) except those that need the physical tablet or PC power._
 _Rev 1.9 (M3 build): injection target captured when the tap arrives and re-checked right before `SendInput` (`FOCUS_CHANGED` on drift); navigation keys always sent as extended scan codes; snippets ≤2,000 chars, DPAPI-encrypted; mixer actions take `args {key}` (`BAD_ARGS`); auto-profile debounced 200ms, with elevated windows → default profile._
 _Rev 1.8: Display Off (lock + monitor off) is offered on every PC, not only on Modern Standby machines._
@@ -55,8 +56,8 @@ A non-admin Windows 11 (Windows 10 22H2 best-effort) .NET 10 LTS system tray hos
 
 - Zero-build vanilla JS + CSS. Baseline: Chrome 100+ on Android 11 (ES2017, CSS Grid/`gap`, Screen Wake Lock allowed). No frameworks, no bundler, no transpiler.
 - Kiosk, outage recovery & viewport: open `http://127.0.0.1:8787`. Include `manifest.json` (`"display": "standalone"`, `"orientation": "landscape"`) and `<meta name="mobile-web-app-capable" content="yes">`. Lock root height via `window.innerHeight` on `load`, `resize`, `orientationchange`. Request `navigator.wakeLock.request('screen')` and re-acquire on `visibilitychange`. Include a minimal `sw.js` with ZERO asset caching that only intercepts failed navigations to serve an inline `WAITING FOR PC` page retrying every 3s. Document Fully Kiosk Browser (reload-on-error on, Remote Admin & REST API off) as an optional upgrade.
-- Layout: pure-black `#000000` high-contrast theme. Top status strip (Time, Weather, CPU/RAM/Disk, status badge, 1-tap `NIGHT DIM` overlay) over a 4×3 grid (minimum 72×72px tiles, ≤12-char labels) with 3 instant tabs:
-  - `DECK` — current profile's 12 tiles + `PROFILE LOCK` toggle in the strip.
+- Layout: dark graphite glass theme (rounded translucent cards on a charcoal gradient; LCD, so no burn-in rule). A left side column of cards: PC name + status dot + badge, clock with seconds and date, weather (icon, temperature, condition, high/low); system monitor (CPU/RAM/Disk bars, CPU and network sparklines from a client-side 2-minute history); now playing (app, title, artist, prev/play-pause/next, master volume `-`/`+`/mute and mic mute). The right side has pill tabs plus `PROFILE LOCK` and `NIGHT DIM` chips over a 4×3 grid (minimum 72×72px tiles, ≤12-char labels). Each tile shows an icon: the real app icon extracted from the allowlisted executable when available, otherwise a colored glyph per built-in action or entry kind. 3 instant tabs:
+  - `DECK` — current profile's 12 tiles + `PROFILE LOCK` chip.
   - `MIXER` — per-app sessions + global mic mute (tap-only: `-10%`, `+10%`, `MUTE`, static fill bar; no range sliders).
   - `TOOLS` — Pomodoro, Lock, Sleep/Display Off, Night Dim, media transport.
   Pre-render profile layers and toggle via CSS classes. Render all dynamic strings via `textContent` only with `text-overflow: ellipsis`.
@@ -101,7 +102,7 @@ All frames are JSON text. Client → host:
 
 Host → client: `snapshot {v, bootId, seq, state{topic: value}}`, `delta {seq, topic, state}`, `ping {tHost}` (1s), `ack {actionId}`, `result {actionId, ok, code?, value?, confirmNonce?, confirmExpiresInMs?}`.
 
-Topics: `host` (`name`, `locked`, `tzOffsetMin`), `catalog` (actions + flags), `deck` (deck.json), `system`, `weather`, `pomodoro`, `power`, `mic` (`available`, `muted`, `device`), `mixer` (`available`, `entries[{key, name, volume 0-100, muted}]`, master first, polled 1s, published on change), `media` (`available`, `title`, `artist`, `app`, `playing`, `canNext`, `canPrev`), `profile` (`active`, `exe`, `elevated`, `locked`).
+Topics: `host` (`name`, `locked`, `tzOffsetMin`), `catalog` (actions + flags), `deck` (deck.json), `system`, `weather`, `pomodoro`, `power`, `mic` (`available`, `muted`, `device`), `mixer` (`available`, `entries[{key, name, volume 0-100, muted}]`, master first, polled 1s, published on change), `media` (`available`, `title`, `artist`, `app`, `playing`, `canNext`, `canPrev`), `profile` (`active`, `exe`, `elevated`, `locked`), `appIcons` (`{actionId: dataUri}` for allowlisted apps, rebuilt on allowlist change), `mixerIcons` (`{key: dataUri}`, published only when a session with a new icon appears). Icon values are always `data:image/png;base64,` URIs (anything else is dropped on both ends); executable paths never leave the host.
 
 Result codes: `STALE` (missing `t`, or more than 1000ms from host time), `UNKNOWN_ACTION`, `PC_LOCKED`, `CONFIRM_REQUIRED` (carries the nonce), `CONFIRM_INVALID` (expired, replayed, or for another action or device), `CONFIRM_TOO_FAST` (<200ms; the nonce stays valid), `CHANGED`, `MISSING`, `NEEDS_ADMIN`, `UNSUPPORTED`, `TIMEOUT` (host gives up at 4.5s), `ERROR`; from M3 also `ADMIN` (foreground window is elevated), `RELEASE_KEYS` (Ctrl/Alt/Shift/Win physically held), `FOCUS_CHANGED` (no foreground window, or it changed between the tap and the send: nothing is sent), `BAD_ARGS`. A repeated `actionId` is never executed twice: the host re-sends the stored result.
 
