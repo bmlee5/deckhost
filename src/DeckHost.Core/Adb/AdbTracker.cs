@@ -92,7 +92,13 @@ public sealed class AdbTracker : IAsyncDisposable
     public static string? LocateAdb(string? overridePath)
     {
         if (!string.IsNullOrWhiteSpace(overridePath)) return File.Exists(overridePath) ? overridePath : null;
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        // The saved user/machine PATH too: a tool installed after this process (or its parent shell) started,
+        // such as winget's platform-tools, is only visible there.
+        var path = string.Join(Path.PathSeparator,
+            Environment.GetEnvironmentVariable("PATH"),
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User),
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine));
+        foreach (var dir in path.Split(Path.PathSeparator))
         {
             if (string.IsNullOrWhiteSpace(dir)) continue;
             try
