@@ -26,6 +26,10 @@
       "type": "string",
       "pattern": "^[a-z0-9][a-z0-9._-]{0,47}$"
     },
+    "actionId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
     "profile": {
       "type": "object",
       "required": ["id", "name", "tiles"],
@@ -47,7 +51,7 @@
       "properties": {
         "slot": { "type": "integer", "minimum": 0, "maximum": 11 },
         "label": { "type": "string", "minLength": 1, "maxLength": 12 },
-        "action": { "$ref": "#/$defs/id" }
+        "action": { "$ref": "#/$defs/actionId" }
       }
     },
     "appProfile": {

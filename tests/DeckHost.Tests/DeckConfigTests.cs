@@ -1,4 +1,5 @@
 using DeckHost.Core.Config;
+using DeckHost.Core.Plugins.BuiltIn;
 
 namespace DeckHost.Tests;
 
@@ -107,6 +108,42 @@ public sealed class DeckConfigTests
         {
             var service = new DeckConfigService(Path.Combine(dir, "deck.json"), () => Known);
             Assert.True(service.Reload().Ok);
+        }
+        finally { TempDir.Delete(dir); }
+    }
+
+    [Fact]
+    public void Every_built_in_action_id_can_be_used_on_a_tile()
+    {
+        var dir = TempDir.Create();
+        try
+        {
+            var deckPath = Path.Combine(dir, "deck.json");
+            File.WriteAllText(deckPath, """{ "version": 1, "defaultProfile": "default", "profiles": [ { "id": "default", "name": "Default", "tiles": [] } ] }""");
+            var deck = new DeckConfigService(deckPath, () => new HashSet<string>());
+            DeckHost.Core.Plugins.IDeckPlugin[] plugins =
+            [
+                new DeckHost.Core.Plugins.BuiltIn.DebugPlugin(),
+                new DeckHost.Core.Plugins.BuiltIn.WeatherPlugin(new HttpClient(), () => WeatherLocation.Default),
+                new DeckHost.Core.Plugins.BuiltIn.PomodoroPlugin(() => new PomodoroSettings(25, 5)),
+                new DeckHost.Core.Plugins.BuiltIn.PowerPlugin(new FakePower(true)),
+                new DeckHost.Core.Plugins.BuiltIn.MicPlugin(() => new FakeMic()),
+                new DeckHost.Core.Plugins.BuiltIn.MixerPlugin(() => new FakeMixer()),
+                new DeckHost.Core.Plugins.BuiltIn.MediaPlugin(() => Task.FromResult<DeckHost.Core.Platform.IMediaController>(new FakeMedia())),
+                new DeckHost.Core.Plugins.BuiltIn.ProfilePlugin(deck, new FakeForegroundEvents(), new FakeProbe()),
+            ];
+            var ids = plugins.SelectMany(p => p.Actions).Select(a => a.Id).ToList();
+            Assert.Contains("media.playPause", ids);
+            Assert.Contains("power.displayOff", ids);
+
+            foreach (var chunk in ids.Chunk(12))
+            {
+                var tiles = string.Join(",", chunk.Select((id, i) => $$"""{ "slot": {{i}}, "label": "T{{i}}", "action": "{{id}}" }"""));
+                var json = $$"""{ "version": 1, "defaultProfile": "default", "profiles": [ { "id": "default", "name": "Default", "tiles": [ {{tiles}} ] } ] }""";
+                var r = DeckConfigLoader.Load(json, ids.ToHashSet());
+                Assert.True(r.Ok, string.Join("; ", r.Errors));
+            }
+            foreach (var p in plugins) p.Dispose();
         }
         finally { TempDir.Delete(dir); }
     }
