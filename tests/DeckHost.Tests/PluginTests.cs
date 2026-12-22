@@ -264,7 +264,7 @@ public sealed class PowerPluginTests
         var p = new PowerPlugin(power, sleepDelay: TimeSpan.FromMilliseconds(50));
         using var h = new PluginHarness(p);
         Assert.True(h.State("power").GetProperty("sleep").GetBoolean());
-        Assert.False(h.State("power").GetProperty("displayOff").GetBoolean());
+        Assert.True(h.State("power").GetProperty("displayOff").GetBoolean());
 
         var r = await p.ExecuteAsync("power.sleep", null, CancellationToken.None);
         Assert.True(r.Ok);
@@ -273,7 +273,17 @@ public sealed class PowerPluginTests
 
         p.OnResumed();
         Assert.False(h.State("power").GetProperty("asleep").GetBoolean());
-        Assert.Equal(ResultCodes.Unsupported, (await p.ExecuteAsync("power.displayOff", null, CancellationToken.None)).Code);
+    }
+
+    [Fact]
+    public async Task Display_off_works_on_s3_machines_too_and_locks()
+    {
+        var power = new FakePower(s3: true);
+        var p = new PowerPlugin(power);
+        using var h = new PluginHarness(p);
+        Assert.True((await p.ExecuteAsync("power.displayOff", null, CancellationToken.None)).Ok);
+        Assert.Equal(1, power.DisplayOffs);
+        Assert.Equal(0, power.Sleeps);
     }
 
     [Fact]

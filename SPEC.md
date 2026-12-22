@@ -1,6 +1,8 @@
 # DeckHost — Specification
 
-**Spec rev 1.7 · Product v1**
+**Spec rev 1.8 · Product v1**
+
+_Rev 1.8: Display Off (lock + monitor off) is offered on every PC, not only on Modern Standby machines._
 
 _Rev 1.7 (M2 build): §8 protocol reference added; unstamped actions count as stale; host also enforces the 200ms confirm gap; host action timeout 4.5s (so a TIMEOUT result beats the client's 5s timer); Sleep replies before suspending; lock detection = SessionSwitch + input-desktop probe; weather default Aurora, CO 80016._
 _Rev 1.6 (M1 build): pairing travels in the first WebSocket frame, so HTTP serves only static GET/HEAD; `adb start-server` retries at most once per minute; "trusted location" defined precisely._
@@ -45,7 +47,7 @@ A non-admin Windows 11 (Windows 10 22H2 best-effort) .NET 10 LTS system tray hos
   4. **Auto-Profile, Hotkeys & Clipboard Snippets:** `SetWinEventHook(EVENT_SYSTEM_FOREGROUND)` with 200ms debounce. Pre-check foreground process integrity via `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetTokenInformation(TokenIntegrityLevel)` (access denied ⇒ treat as elevated). If High integrity or above, fall back to the default profile and return `ADMIN` on injection actions. Capture the foreground `HWND` on action arrival; immediately before `SendInput`, re-verify `GetForegroundWindow()` matches (abort on drift) and check `GetAsyncKeyState` for physically held modifiers (abort with `RELEASE KEYS`). The client can pin the current profile (`PROFILE LOCK`) to suspend auto-switching.
      - Hotkey action: Tray-defined key chords sent via `SendInput` with `KEYEVENTF_SCANCODE` (+ `KEYEVENTF_EXTENDEDKEY` for arrows/navigation keys), released in reverse order; `RequiresInjection = true`, `Idempotent = false`. Win-key combos are allowed; reject `Ctrl+Alt+Del` and `Win+L` (system-reserved, use the Lock action).
      - Clipboard snippets: set `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0`, `CanUploadToCloudClipboard = 0`; paste via guarded Ctrl+V; restore prior clipboard text after ~300ms (text-only restoration).
-  5. **Productivity, Launchers & Power:** host-owned Pomodoro timer (survives disconnects; on completion shows a Windows toast and a full-screen tablet flash); allowlisted App/Folder/URL triggers; `LockWorkStation`; check `GetPwrCapabilities` (`AoAc`/`SystemS3`) — expose `SLEEP` (`SetSuspendState`, enabling `SeShutdownPrivilege` first) only when S3 is supported, otherwise `DISPLAY OFF` (`LockWorkStation` + `PostMessage(ownHiddenHwnd, WM_SYSCOMMAND, SC_MONITORPOWER, 2)` — never `SendMessage` or `HWND_BROADCAST`). Emit confirmed sleep state so the client shows `PC ASLEEP`.
+  5. **Productivity, Launchers & Power:** host-owned Pomodoro timer (survives disconnects; on completion shows a Windows toast and a full-screen tablet flash); allowlisted App/Folder/URL triggers; `LockWorkStation`; check `GetPwrCapabilities` (`AoAc`/`SystemS3`) — expose `SLEEP` (`SetSuspendState`, enabling `SeShutdownPrivilege` first) only when S3 is supported; `DISPLAY OFF` is offered on every PC (and replaces Sleep on Modern Standby machines) (`LockWorkStation` + `PostMessage(ownHiddenHwnd, WM_SYSCOMMAND, SC_MONITORPOWER, 2)` — never `SendMessage` or `HWND_BROADCAST`). Emit confirmed sleep state so the client shows `PC ASLEEP`.
 
 ## 4. Android Web Client (100% English)
 
@@ -103,4 +105,4 @@ Result codes: `STALE` (missing `t`, or more than 1000ms from host time), `UNKNOW
 
 Close codes: 4400 bad frame, 4401 auth failed, 4403 revoked, 4408 auth timeout, 4409 replaced by a newer session, 4410 pairing done, 4503 host stopping, 4508 client too slow.
 
-Built-in action IDs (M2): `debug.echo`, `weather.refresh`, `pomodoro.toggle` / `.reset` / `.skip`, `power.lock` / `.sleep` / `.displayOff` (all need confirmation; Sleep only with S3, Display Off only without it). Allowlist entries add `app.*`, `folder.*`, `url.*`.
+Built-in action IDs (M2): `debug.echo`, `weather.refresh`, `pomodoro.toggle` / `.reset` / `.skip`, `power.lock` / `.sleep` / `.displayOff` (all need confirmation; Sleep only with S3; Display Off on every PC, always locking first). Allowlist entries add `app.*`, `folder.*`, `url.*`.

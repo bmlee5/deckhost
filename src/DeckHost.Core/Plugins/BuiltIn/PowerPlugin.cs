@@ -5,7 +5,8 @@ namespace DeckHost.Core.Plugins.BuiltIn;
 
 /// <summary>
 /// Lock / Sleep / Display Off (SPEC §3.5), all behind host-enforced two-step confirmation.
-/// SLEEP is offered only with S3; Modern Standby machines get DISPLAY OFF (lock + monitor off) instead.
+/// SLEEP is offered only with S3. DISPLAY OFF (lock + monitor off) is offered on every PC, and is the
+/// sleep substitute on Modern Standby machines.
 /// Before sleeping, "asleep" is published so the tablet can show PC ASLEEP instead of a generic Offline.
 /// </summary>
 public sealed class PowerPlugin(IPowerApi power, TimeSpan? sleepDelay = null) : DeckPluginBase
@@ -35,7 +36,6 @@ public sealed class PowerPlugin(IPowerApi power, TimeSpan? sleepDelay = null) : 
                 return Task.FromResult(ActionResult.Success());
 
             case "power.displayOff":
-                if (SleepSupported) return Task.FromResult(ActionResult.Fail(ResultCodes.Unsupported));
                 power.DisplayOff();
                 return Task.FromResult(ActionResult.Success());
 
@@ -67,7 +67,7 @@ public sealed class PowerPlugin(IPowerApi power, TimeSpan? sleepDelay = null) : 
     private void PublishState() => Publish("power", new
     {
         sleep = SleepSupported,
-        displayOff = !SleepSupported,
+        displayOff = true,
         modernStandby = power.Capabilities.ModernStandby,
         asleep = _asleep,
     });
