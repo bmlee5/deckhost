@@ -1,7 +1,8 @@
 # DeckHost — Specification
 
-**Spec rev 1.8 · Product v1**
+**Spec rev 1.9 · Product v1**
 
+_Rev 1.9 (M3 build): injection target captured when the tap arrives and re-checked right before `SendInput` (`FOCUS_CHANGED` on drift); navigation keys always sent as extended scan codes; snippets ≤2,000 chars, DPAPI-encrypted; mixer actions take `args {key}` (`BAD_ARGS`); auto-profile debounced 200ms, with elevated windows → default profile._
 _Rev 1.8: Display Off (lock + monitor off) is offered on every PC, not only on Modern Standby machines._
 
 _Rev 1.7 (M2 build): §8 protocol reference added; unstamped actions count as stale; host also enforces the 200ms confirm gap; host action timeout 4.5s (so a TIMEOUT result beats the client's 5s timer); Sleep replies before suspending; lock detection = SessionSwitch + input-desktop probe; weather default Aurora, CO 80016._
@@ -82,7 +83,7 @@ An `xUnit` integration test project runs against a real Kestrel instance on an e
 
 - **M1 ✅ (2026-12-22):** WinForms Tray + Kestrel (`127.0.0.1:8787`, `ExclusiveAddressUse`, mutex, autostart) + Security Spine (Host/Origin + canonical redirect, SHA-256 static WS-frame token, single-session eviction, Tray revoke, 120s PIN pairing + lockout, Tray allowlist + Authenticode/SHA-256 pinning, `deck.json` JSON Schema reload) + `AdbTracker` + minimal `/debug` page (pair, connect, ping, one test action). Tests: port squatter fails loud; non-loopback Host/Origin, header/query tokens and unauthenticated sockets rejected; single-session eviction; revocation; 5-PIN lockout; `deck.json` unknown-ID rejection; swapped unsigned binary → `CHANGED`; UNC/args rejected; `adb reverse` recovery against a mock ADB server.
 - **M2 ✅ (2026-12-22):** `IDeckPlugin` host + split `ack`/`result` + `bootId` & 20-item ring buffer + System/Weather/Launcher/Pomodoro/Power plugins (`AoAc`/`DISPLAY OFF` via `PostMessage`, `confirmNonce`, locked-PC split policy). Tests: slow action `ack` <400ms + `result` ≤5s; expired/replayed `confirmNonce`; locked PC allows mute/media and blocks launch/power; ring-buffer resolution vs `bootId` restart guard.
-- **M3:** Mic/Mixer, SMTC Media, Auto-Profile, Hotkeys (scancodes, Ctrl+Alt+Del/Win+L blocked), HWND/modifier-guarded Clipboard Snippets (Win+V/Cloud excluded, 300ms text restore). Tests: elevated foreground → `ADMIN`; HWND drift abort; held modifier → `RELEASE KEYS`; blocked chord rejection.
+- **M3 ✅ (2026-12-22):** Mic/Mixer, SMTC Media, Auto-Profile, Hotkeys (scancodes, Ctrl+Alt+Del/Win+L blocked), HWND/modifier-guarded Clipboard Snippets (Win+V/Cloud excluded, 300ms text restore). Tests: elevated foreground → `ADMIN`; HWND drift abort; held modifier → `RELEASE KEYS`; blocked chord rejection.
 - **M4:** Android client + zero-cache `sw.js` (`DECK`/`MIXER`/`TOOLS`, `touchend` bounds/cancel, explicit `STALE`/`Offline` timers, compact tile states, wake lock). E2E/manual: 500ms USB blip → `NOT SENT`/`CHECK PC` without double-fire; reload during outage recovers via `sw.js`; Home Screen standalone launch or Fully Kiosk; Modern Standby `DISPLAY OFF` + lock; confirmed sleep → `PC ASLEEP`; cleared `localStorage` → `Pair Device`.
 
 ## 8. Protocol Reference (v1)
@@ -99,10 +100,12 @@ All frames are JSON text. Client → host:
 
 Host → client: `snapshot {v, bootId, seq, state{topic: value}}`, `delta {seq, topic, state}`, `ping {tHost}` (1s), `ack {actionId}`, `result {actionId, ok, code?, value?, confirmNonce?, confirmExpiresInMs?}`.
 
-Topics: `host` (`name`, `locked`, `tzOffsetMin`), `catalog` (actions + flags), `deck` (deck.json), `system`, `weather`, `pomodoro`, `power`. M3 adds `mic`, `mixer`, `media`, `profile`.
+Topics: `host` (`name`, `locked`, `tzOffsetMin`), `catalog` (actions + flags), `deck` (deck.json), `system`, `weather`, `pomodoro`, `power`, `mic` (`available`, `muted`, `device`), `mixer` (`available`, `entries[{key, name, volume 0-100, muted}]`, master first, polled 1s, published on change), `media` (`available`, `title`, `artist`, `app`, `playing`, `canNext`, `canPrev`), `profile` (`active`, `exe`, `elevated`, `locked`).
 
-Result codes: `STALE` (missing `t`, or more than 1000ms from host time), `UNKNOWN_ACTION`, `PC_LOCKED`, `CONFIRM_REQUIRED` (carries the nonce), `CONFIRM_INVALID` (expired, replayed, or for another action or device), `CONFIRM_TOO_FAST` (<200ms; the nonce stays valid), `CHANGED`, `MISSING`, `NEEDS_ADMIN`, `UNSUPPORTED`, `TIMEOUT` (host gives up at 4.5s), `ERROR`; from M3 also `ADMIN`, `RELEASE_KEYS`. A repeated `actionId` is never executed twice: the host re-sends the stored result.
+Result codes: `STALE` (missing `t`, or more than 1000ms from host time), `UNKNOWN_ACTION`, `PC_LOCKED`, `CONFIRM_REQUIRED` (carries the nonce), `CONFIRM_INVALID` (expired, replayed, or for another action or device), `CONFIRM_TOO_FAST` (<200ms; the nonce stays valid), `CHANGED`, `MISSING`, `NEEDS_ADMIN`, `UNSUPPORTED`, `TIMEOUT` (host gives up at 4.5s), `ERROR`; from M3 also `ADMIN` (foreground window is elevated), `RELEASE_KEYS` (Ctrl/Alt/Shift/Win physically held), `FOCUS_CHANGED` (no foreground window, or it changed between the tap and the send: nothing is sent), `BAD_ARGS`. A repeated `actionId` is never executed twice: the host re-sends the stored result.
 
 Close codes: 4400 bad frame, 4401 auth failed, 4403 revoked, 4408 auth timeout, 4409 replaced by a newer session, 4410 pairing done, 4503 host stopping, 4508 client too slow.
 
 Built-in action IDs (M2): `debug.echo`, `weather.refresh`, `pomodoro.toggle` / `.reset` / `.skip`, `power.lock` / `.sleep` / `.displayOff` (all need confirmation; Sleep only with S3; Display Off on every PC, always locking first). Allowlist entries add `app.*`, `folder.*`, `url.*`.
+
+Built-in action IDs (M3): `mic.toggle` / `.mute` / `.unmute`, `mixer.up` / `.down` (±10%, clamped; up unmutes) / `.mute` (toggle), all with `args {key: "master" | process key}`, `media.playPause` / `.next` / `.prev`, `profile.lock` (toggle); all allowed while the PC is locked. Allowlist entries add `hotkey.*` and `snippet.*` (need injection, so they are blocked while the PC is locked).

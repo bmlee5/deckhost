@@ -129,14 +129,25 @@ public sealed class WorkstationLock(Func<bool>? secureDesktopProbe = null)
     }
 }
 
-/// <summary>Injection pre-checks for RequiresInjection actions; the real foreground/UIPI guard lands in M3.</summary>
+/// <summary>
+/// Outcome of the arrival-time capture for a RequiresInjection action: either a refusal code (ADMIN, ...)
+/// or the target window that the plugin must inject into via <see cref="Input.InjectionTarget.Send"/>.
+/// </summary>
+public sealed record InjectionCapture(string? BlockedCode, Input.InjectionTarget? Target);
+
 public interface IInjectionGuard
 {
-    /// <summary>Null when injection may proceed, otherwise a result code such as ADMIN.</summary>
-    string? Check();
+    InjectionCapture Capture();
 }
 
+/// <summary>Default when no real guard is configured (tests): nothing is blocked, and no target is available.</summary>
 internal sealed class AllowInjection : IInjectionGuard
 {
-    public string? Check() => null;
+    public InjectionCapture Capture() => new(null, null);
+}
+
+/// <summary>Plugins that inject input receive the captured target (SPEC §3.4).</summary>
+public interface IInjectingPlugin
+{
+    Task<ActionResult> ExecuteAsync(string actionId, System.Text.Json.JsonElement? args, Input.InjectionTarget target, CancellationToken ct);
 }

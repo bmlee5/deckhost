@@ -31,3 +31,40 @@ OpenInputDesktop
 GetUserObjectInformation
 CloseDesktop
 CloseHandle
+
+// M3: foreground / integrity (UIPI pre-check)
+GetForegroundWindow
+GetWindowThreadProcessId
+OpenProcess
+QueryFullProcessImageName
+GetTokenInformation
+TOKEN_MANDATORY_LABEL
+GetSidSubAuthority
+GetSidSubAuthorityCount
+// M3: foreground hook (auto-profile)
+SetWinEventHook
+UnhookWinEvent
+GetMessage
+TranslateMessage
+DispatchMessage
+PostThreadMessage
+GetCurrentThreadId
+EVENT_SYSTEM_FOREGROUND
+// M3: input injection
+SendInput
+GetAsyncKeyState
+MapVirtualKey
+// M3: clipboard
+OpenClipboard
+CloseClipboard
+EmptyClipboard
+GetClipboardData
+SetClipboardData
+IsClipboardFormatAvailable
+CountClipboardFormats
+RegisterClipboardFormat
+GetClipboardSequenceNumber
+GlobalAlloc
+GlobalLock
+GlobalUnlock
+GlobalFree

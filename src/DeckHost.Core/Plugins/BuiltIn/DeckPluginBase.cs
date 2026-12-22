@@ -26,6 +26,21 @@ public abstract class DeckPluginBase : IDeckPlugin
         Task.FromResult(ActionResult.Fail(ResultCodes.UnknownAction));
 
     protected void Publish(string topic, object state) => StateChanged?.Invoke(topic, state);
+
+    private readonly Dictionary<string, string> _lastPublished = [];
+
+    /// <summary>For polled sources: publish only when the serialized state differs from the last one sent.</summary>
+    protected bool PublishIfChanged(string topic, object state)
+    {
+        var json = JsonSerializer.Serialize(state);
+        lock (_lastPublished)
+        {
+            if (_lastPublished.TryGetValue(topic, out var last) && last == json) return false;
+            _lastPublished[topic] = json;
+        }
+        Publish(topic, state);
+        return true;
+    }
     protected void RaiseActionsChanged() => ActionsChanged?.Invoke();
 
     public virtual void Dispose() { }

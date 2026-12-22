@@ -51,6 +51,24 @@ public sealed class AllowlistStore
     public AllowlistEntry AddUrl(string label, string url) =>
         Add(AllowlistKind.Url, label, PathPolicy.ValidateUrl(url).AbsoluteUri, PinMode.None, null);
 
+    /// <summary>A keyboard chord such as "Ctrl+Shift+M". Blocked chords (Ctrl+Alt+Del, Win+L) are rejected.</summary>
+    public AllowlistEntry AddHotkey(string label, string chord)
+    {
+        if (!Input.KeyChord.TryParse(chord, out var parsed, out var error)) throw new AllowlistValidationException(error!);
+        return Add(AllowlistKind.Hotkey, label, parsed!.ToString(), PinMode.None, null);
+    }
+
+    /// <summary>Text pasted via the clipboard. Stored encrypted; only its length is kept in clear.</summary>
+    public AllowlistEntry AddSnippet(string label, string text)
+    {
+        var secret = SnippetVault.Protect(text);
+        return Add(AllowlistKind.Snippet, label, $"{text.Length} chars", PinMode.None, null, secret);
+    }
+
+    /// <summary>Plaintext of a snippet entry, decrypted on demand; null if missing or undecryptable.</summary>
+    public string? RevealSnippet(string id) =>
+        Get(id) is { Kind: AllowlistKind.Snippet } e ? SnippetVault.Unprotect(e.Secret) : null;
+
     /// <summary>Re-approve after a <see cref="VerifyOutcome.Changed"/> (e.g. the user updated an unsigned tool).</summary>
     public AllowlistEntry Reapprove(string id)
     {
@@ -84,7 +102,7 @@ public sealed class AllowlistStore
         return existing with { Target = resolved, Pin = mode, PinValue = value, ApprovedAt = _time.GetUtcNow() };
     }
 
-    private AllowlistEntry Add(AllowlistKind kind, string label, string target, PinMode mode, string? value)
+    private AllowlistEntry Add(AllowlistKind kind, string label, string target, PinMode mode, string? value, string? secret = null)
     {
         label = label.Trim();
         if (label.Length is 0 or > 12) throw new AllowlistValidationException("Label must be 1-12 characters.");
@@ -99,6 +117,7 @@ public sealed class AllowlistStore
                 Target = target,
                 Pin = mode,
                 PinValue = value,
+                Secret = secret,
                 ApprovedAt = _time.GetUtcNow(),
             };
             _entries.Add(entry);
@@ -134,9 +153,14 @@ public sealed class AllowlistStore
 
     private static bool IsStructurallyValid(AllowlistEntry e) =>
         !string.IsNullOrWhiteSpace(e.Id) && !string.IsNullOrWhiteSpace(e.Target)
-        && (e.Kind == AllowlistKind.Url
-            ? Uri.TryCreate(e.Target, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps)
-            : !e.Target.StartsWith(@"\\", StringComparison.Ordinal) && Path.IsPathFullyQualified(e.Target));
+        && e.Kind switch
+        {
+            AllowlistKind.Url => Uri.TryCreate(e.Target, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps),
+            AllowlistKind.App or AllowlistKind.Folder => !e.Target.StartsWith(@"\\", StringComparison.Ordinal) && Path.IsPathFullyQualified(e.Target),
+            AllowlistKind.Hotkey => Input.KeyChord.TryParse(e.Target, out _, out _),
+            AllowlistKind.Snippet => !string.IsNullOrEmpty(e.Secret),
+            _ => false,
+        };
 
     private void Save() => JsonFile.Write(_path, _entries);
 }

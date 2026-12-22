@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using DeckHost.Core.Input;
 using DeckHost.Core.Plugins;
 using DeckHost.Core.Plugins.BuiltIn;
 using DeckHost.Core.Security;
@@ -42,7 +43,7 @@ public sealed class TestHost : IAsyncDisposable
     public Uri WsUri => new($"ws://127.0.0.1:{Port}/ws");
 
     public static async Task<TestHost> StartAsync(TimeSpan? authTimeout = null, TimeSpan? actionTimeout = null,
-        Action<DeckRuntime>? addPlugins = null)
+        Action<DeckRuntime>? addPlugins = null, IInjectionGuard? injection = null)
     {
         var dir = TempDir.Create();
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -54,6 +55,7 @@ public sealed class TestHost : IAsyncDisposable
             Time = time,
             Lock = new WorkstationLock(() => probe.Value),
             ActionTimeout = actionTimeout ?? TimeSpan.FromSeconds(4.5),
+            InjectionGuard = injection,
         });
         var plugin = new TestPlugin();
         runtime.Registry.Add(plugin);
@@ -151,8 +153,24 @@ public sealed class ToggleProbe
 }
 
 /// <summary>Actions with controllable behaviour for pipeline tests.</summary>
-public sealed class TestPlugin : DeckPluginBase
+public sealed class TestPlugin : DeckPluginBase, IInjectingPlugin
 {
+    /// <summary>test.inject sends these strokes through the captured target.</summary>
+    public static readonly IReadOnlyList<KeyStroke> InjectStrokes = KeyChord.Parse("Ctrl+Shift+M").Strokes();
+
+    /// <summary>Runs before the target is used, e.g. to simulate a focus change while the action was queued.</summary>
+    public Action? BeforeInject { get; set; }
+
+    public async Task<ActionResult> ExecuteAsync(string actionId, JsonElement? args, InjectionTarget target, CancellationToken ct)
+    {
+        await Task.Yield();
+        BeforeInject?.Invoke();
+        var refused = target.Send(InjectStrokes);
+        if (refused is not null) return ActionResult.Fail(refused);
+        Interlocked.Increment(ref _count);
+        return ActionResult.Success(new { hwnd = (long)target.Hwnd });
+    }
+
     private int _count;
     public int Count => Volatile.Read(ref _count);
 

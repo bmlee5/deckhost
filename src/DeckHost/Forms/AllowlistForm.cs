@@ -12,7 +12,7 @@ internal sealed class AllowlistForm : Form
     {
         _store = store;
         Text = "DeckHost - Allowlist";
-        ClientSize = new Size(860, 380);
+        ClientSize = new Size(980, 380);
         StartPosition = FormStartPosition.CenterScreen;
 
         _list.Columns.Add("Label", 110);
@@ -27,6 +27,8 @@ internal sealed class AllowlistForm : Form
             MakeButton("Add app...", AddApp),
             MakeButton("Add folder...", AddFolder),
             MakeButton("Add URL...", AddUrl),
+            MakeButton("Add hotkey...", AddHotkey),
+            MakeButton("Add snippet...", AddSnippet),
             MakeButton("Verify", VerifySelected),
             MakeButton("Re-approve", ReapproveSelected),
             MakeButton("Remove", RemoveSelected),
@@ -55,7 +57,7 @@ internal sealed class AllowlistForm : Form
         _list.Items.Clear();
         foreach (var e in _store.List())
         {
-            var pin = e.Pin switch
+            var pin = e.Kind is AllowlistKind.Hotkey or AllowlistKind.Snippet ? (e.Kind == AllowlistKind.Snippet ? "encrypted" : "") : e.Pin switch
             {
                 PinMode.None => "trusted location",
                 PinMode.Authenticode => "signer: " + SignerName(e.PinValue),
@@ -105,6 +107,20 @@ internal sealed class AllowlistForm : Form
         Try(() => _store.AddUrl(label, url));
     }
 
+    private void AddHotkey()
+    {
+        using var form = new HotkeyForm();
+        if (form.ShowDialog(this) != DialogResult.OK || form.Chord is null) return;
+        Try(() => _store.AddHotkey(form.LabelText, form.Chord.ToString()));
+    }
+
+    private void AddSnippet()
+    {
+        using var form = new SnippetForm();
+        if (form.ShowDialog(this) != DialogResult.OK) return;
+        Try(() => _store.AddSnippet(form.LabelText, form.SnippetText));
+    }
+
     private void VerifySelected()
     {
         if (Selected() is not { } entry) return;
@@ -120,6 +136,11 @@ internal sealed class AllowlistForm : Form
     private void ReapproveSelected()
     {
         if (Selected() is not { } entry) return;
+        if (entry.Kind is AllowlistKind.Hotkey or AllowlistKind.Snippet)
+        {
+            MessageBox.Show(this, "Hotkeys and snippets have nothing to re-approve. Remove and add again to change one.", "Re-approve");
+            return;
+        }
         if (MessageBox.Show(this, $"Re-approve \"{entry.Label}\" as it is on disk now?\n\n{entry.Target}",
                 "Re-approve", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         Try(() => _store.Reapprove(entry.Id));

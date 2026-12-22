@@ -2,6 +2,7 @@ using System.Diagnostics;
 using DeckHost.Core.Adb;
 using DeckHost.Core.Allowlist;
 using DeckHost.Core.Config;
+using DeckHost.Core.Input;
 using DeckHost.Core.Logging;
 using DeckHost.Core.Platform;
 using DeckHost.Core.Plugins;
@@ -38,6 +39,7 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
     private readonly DeckRuntime _runtime;
     private readonly WeatherPlugin _weather;
     private readonly PowerPlugin _power;
+    private readonly ForegroundWatcher _foreground = new();
 
     private DeckServer? _server;
     private AdbTracker? _adb;
@@ -67,12 +69,15 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
         };
         _icon.DoubleClick += (_, _) => ShowPairing();
 
+        var foregroundProbe = new WindowsForegroundProbe();
         _runtime = new DeckRuntime(new DeckRuntimeOptions
         {
             LoggerFactory = _loggers,
             Notifier = this,
             Lock = _lock,
+            InjectionGuard = new InjectionGuard(foregroundProbe, new WindowsKeyboard()),
         });
+        _deck = new DeckConfigService(_paths.DeckFile, KnownActionIds);
         _weather = new WeatherPlugin(Http, () => _settings.Current.Weather);
         _power = new PowerPlugin(new WindowsPowerApi(() => _hiddenWindow.Handle));
         var registry = _runtime.Registry;
@@ -82,8 +87,12 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
         registry.Add(new LauncherPlugin(_allowlist, new WindowsProcessLauncher()));
         registry.Add(new PomodoroPlugin(() => _settings.Current.Pomodoro));
         registry.Add(_power);
+        registry.Add(new InputPlugin(_allowlist, new Win32Clipboard(() => _hiddenWindow.Handle)));
+        registry.Add(new MicPlugin(() => new WasapiMic()));
+        registry.Add(new MixerPlugin(() => new WasapiMixer()));
+        registry.Add(new MediaPlugin(async () => await SmtcMedia.CreateAsync()));
+        registry.Add(new ProfilePlugin(_deck, _foreground, foregroundProbe));
 
-        _deck = new DeckConfigService(_paths.DeckFile, KnownActionIds);
         _deck.Reloaded += _runtime.PublishDeck;
         var deckResult = _deck.Reload();
         if (!deckResult.Ok)
@@ -315,6 +324,7 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
         });
         shutdown.Wait(TimeSpan.FromSeconds(5));
         _runtime.Dispose();
+        _foreground.Dispose();
         _hiddenWindow.DestroyHandle();
         _loggers.Dispose();
         base.ExitThreadCore();

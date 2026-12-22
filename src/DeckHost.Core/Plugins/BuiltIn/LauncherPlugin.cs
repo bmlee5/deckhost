@@ -63,12 +63,14 @@ public sealed class LauncherPlugin : DeckPluginBase
     public override IReadOnlyList<string> StateTopics { get; } = [];
 
     public override IReadOnlyList<DeckActionInfo> Actions =>
-        _store.List().Select(e => new DeckActionInfo(e.Id, e.Label)).ToArray();
+        _store.List().Where(IsLaunch).Select(e => new DeckActionInfo(e.Id, e.Label)).ToArray();
+
+    private static bool IsLaunch(AllowlistEntry e) => e.Kind is AllowlistKind.App or AllowlistKind.Folder or AllowlistKind.Url;
 
     public override Task<ActionResult> ExecuteAsync(string actionId, JsonElement? args, CancellationToken ct)
     {
         var entry = _store.Get(actionId);
-        if (entry is null) return Task.FromResult(ActionResult.Fail(ResultCodes.UnknownAction));
+        if (entry is null || !IsLaunch(entry)) return Task.FromResult(ActionResult.Fail(ResultCodes.UnknownAction));
 
         switch (BinaryPinning.Verify(entry))
         {

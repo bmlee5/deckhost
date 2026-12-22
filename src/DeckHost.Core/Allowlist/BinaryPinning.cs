@@ -25,6 +25,10 @@ public static class BinaryPinning
         {
             case AllowlistKind.Url:
                 return VerifyOutcome.Ok;
+            case AllowlistKind.Hotkey:
+                return Input.KeyChord.TryParse(entry.Target, out _, out _) ? VerifyOutcome.Ok : VerifyOutcome.Changed;
+            case AllowlistKind.Snippet:
+                return SnippetVault.Unprotect(entry.Secret) is null ? VerifyOutcome.Changed : VerifyOutcome.Ok;
             case AllowlistKind.Folder:
             {
                 if (!Directory.Exists(entry.Target)) return VerifyOutcome.Missing;

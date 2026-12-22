@@ -39,6 +39,8 @@ public static class ResultCodes
     public const string Error = "ERROR";
     public const string Admin = "ADMIN";
     public const string ReleaseKeys = "RELEASE_KEYS";
+    public const string FocusChanged = "FOCUS_CHANGED";
+    public const string BadArgs = "BAD_ARGS";
 }
 
 public interface IHostNotifier

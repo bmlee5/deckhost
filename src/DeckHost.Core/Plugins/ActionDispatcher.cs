@@ -50,7 +50,9 @@ public sealed class ActionDispatcher
             if (seen.Result is { } stored) send(stored);
             return Task.CompletedTask;
         }
-        return Task.Run(() => RunAsync(deviceId, request, send));
+        // Injection target is captured on arrival (SPEC §3.4), before any queueing or awaiting.
+        var capture = _registry.Find(request.Id) is { Info.RequiresInjection: true } ? _injection.Capture() : null;
+        return Task.Run(() => RunAsync(deviceId, request, capture, send));
     }
 
     public object QueryResults(string deviceId, IEnumerable<string> actionIds, Guid bootId) => new
@@ -64,15 +66,15 @@ public sealed class ActionDispatcher
         }).ToArray(),
     };
 
-    private async Task RunAsync(string deviceId, ActionRequest request, Action<object> send)
+    private async Task RunAsync(string deviceId, ActionRequest request, InjectionCapture? capture, Action<object> send)
     {
-        var result = await EvaluateAsync(deviceId, request);
+        var result = await EvaluateAsync(deviceId, request, capture);
         var message = ToMessage(request.ActionId, result);
         _ring.Complete(deviceId, request.ActionId, message);
         send(message);
     }
 
-    private async Task<(ActionResult Result, string? Nonce)> EvaluateAsync(string deviceId, ActionRequest r)
+    private async Task<(ActionResult Result, string? Nonce)> EvaluateAsync(string deviceId, ActionRequest r, InjectionCapture? capture)
     {
         var nowMs = _time.GetUtcNow().ToUnixTimeMilliseconds();
         if (r.T is not { } t || Math.Abs(nowMs - t) > StalenessTtl.TotalMilliseconds)
@@ -95,13 +97,17 @@ public sealed class ActionDispatcher
             }
         }
 
-        if (info.RequiresInjection && _injection.Check() is { } blocked) return (ActionResult.Fail(blocked), null);
+        if (info.RequiresInjection && capture?.BlockedCode is { } blocked) return (ActionResult.Fail(blocked), null);
 
         using var cts = new CancellationTokenSource(_timeout);
         Task<ActionResult>? work = null;
         try
         {
-            work = action.Plugin.ExecuteAsync(info.Id, r.Args, cts.Token);
+            work = info.RequiresInjection && action.Plugin is IInjectingPlugin injecting
+                ? capture?.Target is { } target
+                    ? injecting.ExecuteAsync(info.Id, r.Args, target, cts.Token)
+                    : Task.FromResult(ActionResult.Fail(ResultCodes.Unsupported))
+                : action.Plugin.ExecuteAsync(info.Id, r.Args, cts.Token);
             return (await work.WaitAsync(_timeout), null);
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)

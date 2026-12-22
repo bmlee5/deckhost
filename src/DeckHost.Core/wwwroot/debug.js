@@ -113,6 +113,7 @@
       delete confirms[id];
     }
     if (id === 'debug.echo') frame.args = { hello: 'world' };
+    if (id.indexOf('mixer.') === 0) frame.args = { key: document.getElementById('mixerKey').value.trim() };
     sent[actionId] = id;
     ws.send(JSON.stringify(frame));
     log('sent ' + id + ' (' + actionId.slice(0, 6) + ')');
