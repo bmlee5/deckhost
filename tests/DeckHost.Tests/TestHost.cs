@@ -31,7 +31,31 @@ public sealed class TestHost : IAsyncDisposable
     public FakeTimeProvider Time { get; }
     public DeviceStore Devices { get; }
     public PairingService Pairing { get; }
-    public DeckServer Server { get; }
+    public DeckServer Server { get; private set; }
+    private string _webRoot = "";
+    private TimeSpan _authTimeout;
+    private bool _serverDown;
+
+    /// <summary>Simulates the PC going away: the listener and every session close.</summary>
+    public async Task StopServerAsync()
+    {
+        await Server.DisposeAsync();
+        _serverDown = true;
+    }
+
+    /// <summary>The same host process (same bootId, same ring buffer) listening again on the same port.</summary>
+    public async Task RestartServerAsync()
+    {
+        var port = Server.Port;
+        Server = await DeckServer.StartAsync(new DeckServerOptions
+        {
+            Port = port,
+            WebRoot = _webRoot,
+            AuthTimeout = _authTimeout,
+            PingInterval = TimeSpan.FromMilliseconds(200),
+        }, Devices, Pairing, Runtime);
+        _serverDown = false;
+    }
     public DeckRuntime Runtime { get; }
     public TestPlugin Plugin { get; }
     public ToggleProbe SecureDesktop { get; }
@@ -43,7 +67,7 @@ public sealed class TestHost : IAsyncDisposable
     public Uri WsUri => new($"ws://127.0.0.1:{Port}/ws");
 
     public static async Task<TestHost> StartAsync(TimeSpan? authTimeout = null, TimeSpan? actionTimeout = null,
-        Action<DeckRuntime>? addPlugins = null, IInjectionGuard? injection = null)
+        Action<DeckRuntime>? addPlugins = null, IInjectionGuard? injection = null, string? webRoot = null)
     {
         var dir = TempDir.Create();
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
@@ -62,9 +86,12 @@ public sealed class TestHost : IAsyncDisposable
         runtime.Registry.Add(new DebugPlugin());
         addPlugins?.Invoke(runtime);
 
-        var webRoot = Path.Combine(dir, "wwwroot");
-        Directory.CreateDirectory(webRoot);
-        await File.WriteAllTextAsync(Path.Combine(webRoot, "index.html"), "<!DOCTYPE html><title>t</title>");
+        if (webRoot is null)
+        {
+            webRoot = Path.Combine(dir, "wwwroot");
+            Directory.CreateDirectory(webRoot);
+            await File.WriteAllTextAsync(Path.Combine(webRoot, "index.html"), "<!DOCTYPE html><title>t</title>");
+        }
         var server = await DeckServer.StartAsync(new DeckServerOptions
         {
             Port = 0,
@@ -72,7 +99,11 @@ public sealed class TestHost : IAsyncDisposable
             AuthTimeout = authTimeout ?? TimeSpan.FromSeconds(2),
             PingInterval = TimeSpan.FromMilliseconds(200),
         }, devices, pairing, runtime);
-        return new TestHost(dir, time, devices, pairing, server, runtime, plugin, probe);
+        return new TestHost(dir, time, devices, pairing, server, runtime, plugin, probe)
+        {
+            _webRoot = webRoot,
+            _authTimeout = authTimeout ?? TimeSpan.FromSeconds(2),
+        };
     }
 
     /// <summary>Pair + authenticate + read the snapshot.</summary>
@@ -141,7 +172,7 @@ public sealed class TestHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         Http.Dispose();
-        await Server.DisposeAsync();
+        if (!_serverDown) await Server.DisposeAsync();
         Runtime.Dispose();
         TempDir.Delete(Dir);
     }

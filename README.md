@@ -4,7 +4,7 @@ Turn a spare Android tablet into a USB-connected Stream Deck for your Windows PC
 
 DeckHost is a Windows tray app. It serves a small web page to the tablet over USB, using `adb reverse`, so nothing goes over Wi-Fi. It never needs administrator rights. The full design is in [SPEC.md](SPEC.md).
 
-> **Status: milestone M3 of 4.** All host features work: system stats, weather, app/folder/URL launchers, Pomodoro, Lock/Sleep/Display off, mic mute, a per-app volume mixer, media controls, per-app profiles, hotkeys and text snippets. The tablet UI comes in M4. For now, **Tray → Open debug page** gives a test page with a button for every action and a live view of the state.
+> **Status: v1 complete (milestone M4 of 4).** Host features: system stats, weather, app/folder/URL launchers, Pomodoro, Lock/Sleep/Display off, mic mute, a per-app volume mixer, media controls, per-app profiles, hotkeys and text snippets. The tablet app is served at `http://127.0.0.1:8787`. **Tray → Open debug page** still gives a test page with a button for every action and a live view of the state.
 
 ## Requirements
 
@@ -17,6 +17,7 @@ DeckHost is a Windows tray app. It serves a small web page to the tablet over US
 ```powershell
 dotnet build DeckHost.slnx
 dotnet test DeckHost.slnx
+node --test "tests/client/*.test.js"
 dotnet run --project src/DeckHost
 ```
 
@@ -77,12 +78,34 @@ From the debug page in a PC browser, the hotkey goes to the browser itself, beca
 5. Connect the tablet over USB and tap **Allow** on the USB debugging prompt. The tray should show "Tablet connected".
 6. Battery → More battery settings → turn on **Protect battery** (stops charging at 85%). The tablet stays plugged in all the time.
 7. Battery → Background usage limits → add Chrome to **Never sleeping apps**.
-8. In Chrome, open `http://127.0.0.1:8787`. From M4 on, use **Add to Home screen** in Chrome (not Samsung Internet).
+8. In Chrome, open `http://127.0.0.1:8787`, pair (see below), then use Chrome's menu → **Add to Home screen** (or **Install app**). Start DeckHost from that icon: it opens full screen in landscape. Use Chrome, not Samsung Internet.
 9. Plug the tablet into a USB-C or USB 3 port on the PC so it gets enough charging current.
+10. Optional: [Fully Kiosk Browser](https://www.fully-kiosk.com/) locks the tablet to the deck. Set the start URL to `http://127.0.0.1:8787`, turn **on** "Reload on network error", and leave **Remote Administration** and the **REST API** **off**.
 
 ## Pairing
 
 Tray → **Pair a tablet...** opens pairing for 120 seconds and shows a 6-digit PIN. Enter it on the tablet. After 5 wrong PINs, pairing is locked for 15 minutes. To unpair a tablet right away, use Tray → **Devices...** → Revoke.
+
+## Using the tablet
+
+The top strip shows the PC's time, the weather, CPU/RAM/disk, the profile chip, **NIGHT DIM** and a status badge. Below it are three tabs:
+
+- **DECK**: the 12 tiles of the current profile from `deck.json`. The profile follows the app in front of the PC. Tap the profile chip to lock it to the current profile (tap again to unlock).
+- **MIXER**: the microphone and every app that is playing audio, each with **-10%**, **+10%** and **MUTE**. Apps appear and disappear by themselves.
+- **TOOLS**: Pomodoro (Focus, Reset, Skip), Night Dim, media controls, Mic, Lock PC, Sleep (on PCs that support it), Display Off and a weather refresh.
+
+An action fires when you lift your finger inside the tile. Slide off the tile to cancel. What the tile tells you:
+
+| Tile shows | Meaning |
+|---|---|
+| Blue flash | Your touch registered (the tablet has no vibration) |
+| Grey bar at the bottom | Sent, waiting for the PC |
+| **TAP AGAIN** (red) | Lock, Sleep and Display Off need a second tap within 3 seconds |
+| **NOT SENT** (red) | The PC wasn't connected; nothing happened |
+| **CHECK PC** (amber) | The PC didn't answer in time, so the tap may or may not have run. It clears by itself when the connection comes back and the PC confirms. Otherwise the next tap just clears it, so nothing ever runs twice by accident. |
+| **ADMIN**, **RELEASE KEYS**, **FOCUS MOVED**, **CHANGED**, **PC LOCKED** (amber, 1.5 s) | The PC refused, for the reason shown |
+
+The status badge reads **LIVE**, **STALE** (connected but the PC stopped answering for over 2 seconds; mic and mixer controls dim), **PC LOCKED** or **OFFLINE**. After 1.5 seconds offline the screen shows **OFFLINE**, or **PC ASLEEP** after you put the PC to sleep from the tablet. It reconnects by itself. If the page is reloaded while the PC is away, it shows **WAITING FOR PC** and retries every 3 seconds. When a Pomodoro session or break ends, the whole screen flashes until you tap it.
 
 ## Known limitations
 

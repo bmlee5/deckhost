@@ -14,5 +14,7 @@ Windows tray host (.NET 10, WinForms + embedded Kestrel) + zero-build web client
 
 ## Commands
 - Build: `dotnet build DeckHost.slnx`
-- Test: `dotnet test DeckHost.slnx`
+- Test: `dotnet test DeckHost.slnx` (includes a headless-Chrome E2E of the tablet page; it skips itself without Chrome)
+- Client logic tests: `node --test "tests/client/*.test.js"` (Node 20+)
+- Syntax-check edited web files: `node --check src/DeckHost.Core/wwwroot/<file>.js`
 - Run: `dotnet run --project src/DeckHost`

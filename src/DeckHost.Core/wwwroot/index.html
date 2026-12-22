@@ -2,15 +2,59 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<meta name="color-scheme" content="dark">
 <title>DeckHost</title>
-<link rel="stylesheet" href="debug.css">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
 </head>
-<body>
-<main>
-  <h1>DeckHost</h1>
-  <p>The tablet client arrives in milestone M4.</p>
-  <p><a href="debug.html">Open the debug page</a></p>
-</main>
+<body class="is-offline">
+<div id="app" class="app hidden">
+  <header class="strip">
+    <span id="clock" class="clock">--:--</span>
+    <span id="weather" class="weather">--</span>
+    <span id="sys" class="sys">CPU --</span>
+    <span class="spacer"></span>
+    <button id="profileChip" class="chip tap" data-key="strip:profile" type="button">DEFAULT</button>
+    <button id="dimChip" class="chip tap" data-key="local:dim" type="button">NIGHT DIM</button>
+    <span id="badge" class="badge">OFFLINE</span>
+  </header>
+  <main class="panels">
+    <section id="panel-deck" class="panel is-active"></section>
+    <section id="panel-mixer" class="panel mixer"></section>
+    <section id="panel-tools" class="panel grid"></section>
+  </main>
+  <nav class="tabs">
+    <button class="tab tap is-active" data-key="local:tab:deck" type="button">DECK</button>
+    <button class="tab tap" data-key="local:tab:mixer" type="button">MIXER</button>
+    <button class="tab tap" data-key="local:tab:tools" type="button">TOOLS</button>
+  </nav>
+</div>
+
+<div id="pair" class="screen hidden">
+  <h1>Pair Device</h1>
+  <p>On the PC, open the DeckHost tray menu and choose <strong>Pair a tablet...</strong>, then enter the 6-digit PIN.</p>
+  <input id="pin" type="tel" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" placeholder="PIN">
+  <button id="pairBtn" class="primary tap" data-key="local:pair" type="button">PAIR</button>
+  <p id="pairMsg" class="msg"></p>
+</div>
+
+<div id="veil" class="veil hidden">
+  <div id="veilText" class="veil-text">OFFLINE</div>
+  <div id="veilSub" class="veil-sub">Waiting for the PC...</div>
+</div>
+
+<div id="flash" class="flash hidden tap" data-key="local:flash">
+  <div id="flashText" class="flash-text"></div>
+  <div class="flash-sub">Tap to dismiss</div>
+</div>
+
+<div id="dim" class="dim hidden"></div>
+
+<script src="core.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
