@@ -432,4 +432,28 @@ public sealed class SystemPluginTests
         Assert.Equal(12.5, s.GetProperty("cpu").GetDouble());
         Assert.Equal(16, s.GetProperty("ramTotalGb").GetDouble());
     }
+
+    [Fact]
+    public async Task Task_manager_action_opens_it_and_reports_failures()
+    {
+        var opened = 0;
+        var p = new SystemPlugin(() => new FixedSampler(), openTaskManager: () => opened++);
+        using var h = new PluginHarness(p);
+        var info = Assert.Single(p.Actions);
+        Assert.Equal("system.taskManager", info.Id);
+        Assert.False(info.AllowedWhenLocked);          // the dispatcher refuses it with PC_LOCKED while locked
+        Assert.False(info.RequiresInjection);
+
+        Assert.True((await p.ExecuteAsync("system.taskManager", null, CancellationToken.None)).Ok);
+        Assert.Equal(1, opened);
+        Assert.Equal(ResultCodes.UnknownAction, (await p.ExecuteAsync("system.other", null, CancellationToken.None)).Code);
+
+        var refused = new SystemPlugin(() => new FixedSampler(), openTaskManager: () => throw new System.ComponentModel.Win32Exception(1223));
+        using var h2 = new PluginHarness(refused);
+        Assert.Equal(ResultCodes.Error, (await refused.ExecuteAsync("system.taskManager", null, CancellationToken.None)).Code);
+
+        var none = new SystemPlugin(() => new FixedSampler());
+        using var h3 = new PluginHarness(none);
+        Assert.Equal(ResultCodes.Unsupported, (await none.ExecuteAsync("system.taskManager", null, CancellationToken.None)).Code);
+    }
 }

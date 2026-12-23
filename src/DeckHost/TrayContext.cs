@@ -83,7 +83,7 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
         _power = new PowerPlugin(new WindowsPowerApi(() => _hiddenWindow.Handle));
         var registry = _runtime.Registry;
         registry.Add(new DebugPlugin());
-        registry.Add(new SystemPlugin(() => new PdhSystemSampler()));
+        registry.Add(new SystemPlugin(() => new PdhSystemSampler(), openTaskManager: WindowsProcessLauncher.OpenTaskManager));
         registry.Add(_weather);
         var icons = new ExeIconSource();
         registry.Add(new LauncherPlugin(_allowlist, new WindowsProcessLauncher(), icons));

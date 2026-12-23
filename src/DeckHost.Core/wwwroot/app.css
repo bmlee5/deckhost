@@ -57,7 +57,22 @@ button { font: inherit; color: inherit; }
 .card-title { font-size: 14px; font-weight: 700; letter-spacing: 0.02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-note { margin-left: auto; font-size: 12px; color: var(--cyan); font-weight: 600; white-space: nowrap; }
 
-.side { display: flex; flex-direction: column; gap: var(--gap); min-height: 0; }
+/* Cards keep their natural height; on a short screen (Chrome's address bar eats ~56px) the column scrolls. */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+}
+.side > .card { flex: 0 0 auto; }
+.side::-webkit-scrollbar { width: 4px; }
+.side::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.25); border-radius: 2px; }
 
 /* clock card */
 .clock-card { flex: 0 0 auto; padding-bottom: 12px; }
@@ -109,7 +124,14 @@ button { font: inherit; color: inherit; }
 .wx.is-stale .wx-temp { color: var(--amber); }
 
 /* system card */
-.sys-card { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: space-between; gap: 4px; }
+.sys-card { display: flex; flex-direction: column; gap: 6px; position: relative; }
+.card-hint { margin-left: auto; font-size: 11px; font-weight: 600; color: var(--faint); white-space: nowrap; }
+.card-head .status { font-size: 11px; color: var(--amber); }
+.sys-card.is-pressed { border-color: var(--pressed); background: rgba(58, 109, 240, 0.35); }
+.sys-card.st-pending { opacity: 0.6; }
+.sys-card.st-checkPc, .sys-card.st-flash { border-color: var(--amber); }
+.sys-card.st-notSent { border-color: var(--red); }
+.sys-card.st-notSent .status { color: var(--red); }
 .meter-row { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
 .meter-name { font-weight: 700; }
 .meter-val { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -128,7 +150,7 @@ button { font: inherit; color: inherit; }
 .spark .up-line { stroke: #ff9f43; }
 
 /* media card */
-.media-card { flex: 0 0 auto; }
+.media-card { margin-top: auto; }   /* sits at the bottom when the column has room to spare */
 .media-title { font-size: 17px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .media-artist { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 15px; }
 .media-controls { display: grid; grid-template-columns: 1fr 1.35fr 1fr; gap: 8px; margin-top: 8px; }

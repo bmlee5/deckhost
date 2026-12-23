@@ -1,10 +1,15 @@
+using System.ComponentModel;
+using System.Text.Json;
 using DeckHost.Core.Platform;
 using Microsoft.Extensions.Logging;
 
 namespace DeckHost.Core.Plugins.BuiltIn;
 
-/// <summary>CPU / RAM / disk / network telemetry every 2s on topic "system" (SPEC §3.1). Read-only.</summary>
-public sealed class SystemPlugin(Func<ISystemSampler> createSampler, TimeSpan? interval = null) : DeckPluginBase
+/// <summary>
+/// CPU / RAM / disk / network telemetry every 2s on topic "system" (SPEC §3.1), plus system.taskManager (tapping the
+/// System card) which opens Windows Task Manager on the PC.
+/// </summary>
+public sealed class SystemPlugin(Func<ISystemSampler> createSampler, TimeSpan? interval = null, Action? openTaskManager = null) : DeckPluginBase
 {
     private readonly TimeSpan _interval = interval ?? TimeSpan.FromSeconds(2);
     private ISystemSampler? _sampler;
@@ -13,6 +18,27 @@ public sealed class SystemPlugin(Func<ISystemSampler> createSampler, TimeSpan? i
 
     public override PluginManifest Manifest { get; } = new("system", "System & Widgets");
     public override IReadOnlyList<string> StateTopics { get; } = ["system"];
+
+    /// <summary>Opening it twice just brings the existing window forward, so a retry is harmless.</summary>
+    public override IReadOnlyList<DeckActionInfo> Actions { get; } =
+        [new("system.taskManager", "Task Manager", Idempotent: true)];
+
+    public override Task<ActionResult> ExecuteAsync(string actionId, JsonElement? args, CancellationToken ct)
+    {
+        if (actionId != "system.taskManager") return Task.FromResult(ActionResult.Fail(ResultCodes.UnknownAction));
+        if (openTaskManager is null) return Task.FromResult(ActionResult.Fail(ResultCodes.Unsupported));
+        try
+        {
+            openTaskManager();
+            return Task.FromResult(ActionResult.Success());
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            // 1223 = the user said No to the UAC prompt (UAC set to "Always notify").
+            Context.CreateLogger("DeckHost.System").LogWarning("Task Manager did not open: {Message}", ex.Message);
+            return Task.FromResult(ActionResult.Fail(ResultCodes.Error));
+        }
+    }
 
     protected override void OnInitialize()
     {

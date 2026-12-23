@@ -40,6 +40,17 @@ public sealed class WindowsProcessLauncher : IProcessLauncher
         using var _ = Process.Start(psi);
     }
 
+    /// <summary>
+    /// Task Manager from its fixed System32 path, no arguments. It is the one launch that goes through the shell:
+    /// taskmgr.exe auto-elevates for administrators, and CreateProcess (UseShellExecute = false) refuses that with
+    /// ERROR_ELEVATION_REQUIRED. Nothing about it is user-configurable.
+    /// </summary>
+    public static void OpenTaskManager()
+    {
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "taskmgr.exe");
+        using var _ = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    }
+
     /// <summary>The URL was re-validated as plain http(s); the shell hands it to the default browser.</summary>
     public void OpenUrl(Uri url)
     {

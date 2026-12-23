@@ -119,8 +119,10 @@ Tray → **Pair a tablet...** opens pairing for 120 seconds and shows a 6-digit 
 The left column is a dashboard:
 
 - **Clock card**: the PC's name, a status dot and badge (LIVE, STALE, PC LOCKED, OFFLINE), the time with seconds, the date and the weather (high and low).
-- **System card**: CPU, memory and disk bars, plus live CPU and network graphs covering the last two minutes.
+- **System card**: CPU, memory and disk bars, plus live CPU and network graphs covering the last two minutes. Tap it to open Task Manager on the PC (not while the PC is locked). If Windows asks for permission, answer on the PC.
 - **Media card**: what is playing and in which app, previous / play-pause / next, master volume (mute, -10%, +10%) and a mic mute button.
+
+If the screen is too short for all three cards (for example with Chrome's address bar showing), swipe the left column up and down. A swipe that starts on a button doesn't press it.
 
 On the right are three tabs, the profile chip and **NIGHT DIM**:
 

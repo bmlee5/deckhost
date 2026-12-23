@@ -957,13 +957,21 @@
     handlers['local:pair'] = pair;
     handlers['local:flash'] = hideFlash;
     handlers['local:veil'] = function () { if (replaced) connect(); };
+
+    // Tapping the System card opens Task Manager on the PC.
+    const sys = $('sysCard');
+    sys.classList.add('tap');
+    sys.dataset.key = 'side:sys';
+    tapEls['side:sys'] = sys;
+    handlers['side:sys'] = function () { tracker.tap('side:sys', 'system.taskManager'); };
     $('veil').classList.add('tap');
     $('veil').dataset.key = 'local:veil';
     $('pin').addEventListener('keydown', function (e) { if (e.key === 'Enter') pair(); });
   }
 
   // ---- touch: press feedback on touchstart, fire on touchend inside the tile only ----
-  let active = null;          // { el, id }
+  const SLOP_PX = 10;         // more movement than this is a scroll/drag, not a tap
+  let active = null;          // { el, id, x, y, moved }
   let lastTouchEnd = -Infinity;
 
   function tapTarget(node) {
@@ -998,14 +1006,16 @@
     const el = tapTarget(e.target);
     if (!el) return;
     const t = e.changedTouches[0];
-    active = { el: el, id: t.identifier };
+    active = { el: el, id: t.identifier, x: t.clientX, y: t.clientY, moved: false };
     el.classList.add('is-pressed');
   }, { passive: true });
 
   document.addEventListener('touchmove', function (e) {
     if (!active) return;
     const t = touchById(e.changedTouches, active.id);
-    if (t) active.el.classList.toggle('is-pressed', inside(active.el, t));
+    if (!t) return;
+    if (!active.moved && Math.abs(t.clientX - active.x) + Math.abs(t.clientY - active.y) > SLOP_PX) active.moved = true;
+    active.el.classList.toggle('is-pressed', !active.moved && inside(active.el, t));
   }, { passive: true });
 
   document.addEventListener('touchend', function (e) {
@@ -1013,11 +1023,12 @@
     const t = touchById(e.changedTouches, active.id);
     if (!t) return;
     const el = active.el;
+    const moved = active.moved;
     active = null;
     el.classList.remove('is-pressed');
     lastTouchEnd = now();
     if (e.cancelable) e.preventDefault();    // no synthetic mouse events / click
-    if (inside(el, t)) fire(el);
+    if (!moved && inside(el, t)) fire(el);   // a scroll that ends on a button is not a tap
   }, { passive: false });
 
   document.addEventListener('touchcancel', function () {
