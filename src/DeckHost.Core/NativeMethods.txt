@@ -35,6 +35,8 @@ CloseHandle
 // M3: foreground / integrity (UIPI pre-check)
 GetForegroundWindow
 GetWindowThreadProcessId
+GetWindowText
+GetWindowTextLength
 OpenProcess
 QueryFullProcessImageName
 GetTokenInformation
@@ -50,6 +52,7 @@ DispatchMessage
 PostThreadMessage
 GetCurrentThreadId
 EVENT_SYSTEM_FOREGROUND
+EVENT_OBJECT_NAMECHANGE
 // M3: input injection
 SendInput
 GetAsyncKeyState

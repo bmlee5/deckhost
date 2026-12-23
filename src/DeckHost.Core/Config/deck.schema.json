@@ -56,10 +56,12 @@
     },
     "appProfile": {
       "type": "object",
-      "required": ["exe", "profile"],
+      "required": ["profile"],
+      "anyOf": [ { "required": ["exe"] }, { "required": ["title"] } ],
       "additionalProperties": false,
       "properties": {
         "exe": { "type": "string", "pattern": "^[^\\\\/:*?\"<>|]{1,64}\\.[eE][xX][eE]$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 64 },
         "profile": { "$ref": "#/$defs/id" }
       }
     }

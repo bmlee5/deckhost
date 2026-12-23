@@ -13,6 +13,9 @@ internal sealed class FakeProbe : IForegroundProbe
     public volatile ForegroundInfo Info = new(0x1234, 42, "notepad.exe", false);
     public int Reads;
     public ForegroundInfo Current() { Interlocked.Increment(ref Reads); return Info; }
+    public volatile string? Title;
+    public int TitleReads;
+    public string? WindowTitle(nint hwnd) { Interlocked.Increment(ref TitleReads); return Title; }
 }
 
 internal sealed class FakeKeyboard : IKeyboard

@@ -13,6 +13,12 @@ public sealed record ForegroundInfo(nint Hwnd, uint ProcessId, string? ExeName, 
 public interface IForegroundProbe
 {
     ForegroundInfo Current();
+
+    /// <summary>
+    /// The window's title, read only for auto-profile title rules. Titles can hold private text
+    /// (documents, chats), so they are never logged, published or kept: match and drop.
+    /// </summary>
+    string? WindowTitle(nint hwnd) => null;
 }
 
 /// <summary>
@@ -38,6 +44,17 @@ public sealed unsafe class WindowsForegroundProbe : IForegroundProbe
             return new ForegroundInfo(hwnd, pid, ExeName(process), IsHighIntegrity(process));
         }
         finally { PInvoke.CloseHandle(process); }
+    }
+
+    /// <remarks>For another process's window GetWindowText reads the stored caption without sending
+    /// WM_GETTEXT, so a hung app can't block us.</remarks>
+    public string? WindowTitle(nint hwnd)
+    {
+        if (hwnd == 0) return null;
+        const int Max = 512;
+        var buffer = stackalloc char[Max];
+        var length = PInvoke.GetWindowText((HWND)hwnd, buffer, Max);
+        return length > 0 ? new string(buffer, 0, length) : null;
     }
 
     private static string? ExeName(HANDLE process)
@@ -74,6 +91,9 @@ public interface IForegroundEvents
 {
     /// <summary>Raised on the hook thread whenever another window comes to the foreground.</summary>
     event Action? ForegroundChanged;
+
+    /// <summary>Raised on the hook thread when the foreground window's title changes (e.g. a browser tab switch).</summary>
+    event Action? TitleChanged;
 }
 
 /// <summary>
@@ -85,6 +105,7 @@ public sealed class ForegroundWatcher : IForegroundEvents, IDisposable
     private const uint WmQuit = 0x0012;
     private const uint WineventOutOfContext = 0x0000;
     private const uint WineventSkipOwnProcess = 0x0002;
+    private const int ObjidWindow = 0;
 
     private readonly WINEVENTPROC _callback; // rooted for the lifetime of the hook
     private readonly Thread _thread;
@@ -100,11 +121,14 @@ public sealed class ForegroundWatcher : IForegroundEvents, IDisposable
     }
 
     public event Action? ForegroundChanged;
+    public event Action? TitleChanged;
 
     private unsafe void Run()
     {
         _threadId = PInvoke.GetCurrentThreadId();
         using var hook = PInvoke.SetWinEventHook(PInvoke.EVENT_SYSTEM_FOREGROUND, PInvoke.EVENT_SYSTEM_FOREGROUND,
+            default, _callback, 0, 0, WineventOutOfContext | WineventSkipOwnProcess);
+        using var nameHook = PInvoke.SetWinEventHook(PInvoke.EVENT_OBJECT_NAMECHANGE, PInvoke.EVENT_OBJECT_NAMECHANGE,
             default, _callback, 0, 0, WineventOutOfContext | WineventSkipOwnProcess);
         _started.Set();
         {
@@ -119,7 +143,12 @@ public sealed class ForegroundWatcher : IForegroundEvents, IDisposable
 
     private void OnEvent(HWINEVENTHOOK hook, uint evt, HWND hwnd, int idObject, int idChild, uint thread, uint time)
     {
-        try { ForegroundChanged?.Invoke(); }
+        try
+        {
+            if (evt == PInvoke.EVENT_SYSTEM_FOREGROUND) { ForegroundChanged?.Invoke(); return; }
+            // Name changes fire for every UI object system-wide: keep only the foreground window's own caption.
+            if (idObject == ObjidWindow && idChild == 0 && hwnd == PInvoke.GetForegroundWindow()) TitleChanged?.Invoke();
+        }
         catch (Exception) { /* never let a subscriber exception unwind into user32 */ }
     }
 

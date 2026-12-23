@@ -54,6 +54,21 @@ Slots 0–11 fill the 4×3 grid from left to right, top to bottom. Labels can be
 
 `appProfiles` switches the deck to a profile when that app comes to the front (the exe name is not case-sensitive). The switch waits 200 ms so a quick Alt+Tab doesn't flicker the tablet. If the app in front runs as administrator, the deck shows the default profile. `profile.lock` keeps the current profile until you tap it again.
 
+Web apps such as Google Meet all run inside `chrome.exe`, so a rule can also look at the window title:
+
+```json
+"appProfiles": [
+  { "exe": "Zoom.exe", "profile": "meeting" },
+  { "exe": "chrome.exe", "title": "Meet - ", "profile": "meeting" }
+]
+```
+
+- `title` matches text anywhere in the title of the window in front. Case doesn't matter, and any dash matches any dash (Meet writes "Meet – abc-defg-hij" with an en dash).
+- With both `exe` and `title`, both must match. With only `title`, any app matches.
+- Title rules are checked before exe-only rules, so the rule above wins over a plain `chrome.exe` rule.
+- Switching browser tabs counts as a change, with the same 200 ms wait.
+- DeckHost reads window titles only when at least one title rule exists. It never logs them, stores them or sends them to the tablet.
+
 ## Hotkeys and snippets
 
 **Tray → Allowlist → Add hotkey...** records a shortcut when you press it. Windows grabs some Win+ shortcuts before the dialog sees them; untick "Record" and type those instead, for example `Win+Shift+S`. Ctrl+Alt+Del and Win+L can't be used (use the Lock PC action instead).

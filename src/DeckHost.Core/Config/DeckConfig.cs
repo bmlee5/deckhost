@@ -5,7 +5,14 @@ namespace DeckHost.Core.Config;
 
 public sealed record DeckTile(int Slot, string Label, string Action);
 public sealed record DeckProfile(string Id, string Name, IReadOnlyList<DeckTile> Tiles);
-public sealed record AppProfileMapping(string Exe, string Profile);
+/// <summary>
+/// Foreground → profile rule. <see cref="Exe"/> matches the exe name; <see cref="Title"/> matches text inside the
+/// window title (case-insensitive, any dash matches any dash). At least one is set; both must match when both are.
+/// </summary>
+public sealed record AppProfileMapping(string? Exe, string Profile, string? Title = null)
+{
+    public string Describe() => Title is null ? $"'{Exe}'" : Exe is null ? $"title '{Title}'" : $"'{Exe}' + title '{Title}'";
+}
 
 public sealed record DeckConfig(
     int Version,
@@ -85,11 +92,11 @@ public static class DeckConfigLoader
         if (!profileIds.Contains(config.DefaultProfile))
             errors.Add($"defaultProfile '{config.DefaultProfile}' does not exist.");
 
-        var exes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var m in config.AppProfiles ?? [])
         {
-            if (!exes.Add(m.Exe)) errors.Add($"appProfiles: '{m.Exe}' is mapped twice.");
-            if (!profileIds.Contains(m.Profile)) errors.Add($"appProfiles: '{m.Exe}' maps to unknown profile '{m.Profile}'.");
+            if (!rules.Add((m.Exe ?? "*") + "|" + (m.Title ?? ""))) errors.Add($"appProfiles: {m.Describe()} is mapped twice.");
+            if (!profileIds.Contains(m.Profile)) errors.Add($"appProfiles: {m.Describe()} maps to unknown profile '{m.Profile}'.");
         }
         return errors;
     }

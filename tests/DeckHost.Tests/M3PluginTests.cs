@@ -9,7 +9,162 @@ namespace DeckHost.Tests;
 internal sealed class FakeForegroundEvents : IForegroundEvents
 {
     public event Action? ForegroundChanged;
+    public event Action? TitleChanged;
     public void Raise() => ForegroundChanged?.Invoke();
+    public void RaiseTitle() => TitleChanged?.Invoke();
+}
+
+public sealed class TitleProfileTests : IDisposable
+{
+    private const string Deck = """
+        {
+          "version": 1,
+          "defaultProfile": "default",
+          "profiles": [
+            { "id": "default", "name": "Default", "tiles": [] },
+            { "id": "meeting", "name": "Meeting", "tiles": [] },
+            { "id": "browse", "name": "Browse", "tiles": [] }
+          ],
+          "appProfiles": [
+            { "exe": "chrome.exe", "profile": "browse" },
+            { "exe": "chrome.exe", "title": "Meet - ", "profile": "meeting" },
+            { "title": "Zoom Meeting", "profile": "meeting" }
+          ]
+        }
+        """;
+
+    private readonly string _dir = TempDir.Create();
+    private readonly DeckConfigService _deck;
+    private readonly FakeProbe _probe = new();
+    private readonly FakeForegroundEvents _events = new();
+    private readonly PluginHarness _h;
+
+    public TitleProfileTests()
+    {
+        var path = Path.Combine(_dir, "deck.json");
+        File.WriteAllText(path, Deck);
+        _deck = new DeckConfigService(path, () => new HashSet<string>());
+        Assert.True(_deck.Reload().Ok);
+        _probe.Info = new ForegroundInfo(1, 1, "explorer.exe", false);
+        _h = new PluginHarness(new ProfilePlugin(_deck, _events, _probe));
+    }
+
+    public void Dispose()
+    {
+        _h.Dispose();
+        TempDir.Delete(_dir);
+    }
+
+    private string Active => _h.State("profile").GetProperty("active").GetString()!;
+
+    private void Front(string exe, string? title)
+    {
+        _probe.Info = new ForegroundInfo(_probe.Info.Hwnd + 1, 7, exe, false);
+        _probe.Title = title;
+        _events.Raise();
+        _h.Time.Advance(ProfilePlugin.Debounce);
+    }
+
+    [Theory]
+    [InlineData("Meet - abc-defg-hij - Google Chrome")]
+    [InlineData("Meet \u2013 abc-defg-hij - Google Chrome")]   // en dash, as Meet writes it
+    [InlineData("MEET \u2014 abc-defg-hij")]
+    public void Title_rule_beats_the_exe_rule_with_any_dash_and_case(string title)
+    {
+        Front("chrome.exe", title);
+        Assert.Equal("meeting", Active);
+    }
+
+    [Theory]
+    [InlineData("chrome.exe", "Meeting notes - Google Docs - Google Chrome", "browse")]
+    [InlineData("chrome.exe", "Google Meet - Google Chrome", "meeting")]   // the lobby counts: you're about to join
+    [InlineData("chrome.exe", "Meetup - Google Chrome", "browse")]
+    [InlineData("chrome.exe", null, "browse")]
+    [InlineData("msedge.exe", "Meet - abc-defg-hij", "default")]          // exe must match too
+    [InlineData("Zoom.exe", "Zoom Meeting", "meeting")]                    // title-only rule: any exe
+    [InlineData("notepad.exe", "zoom meeting notes.txt - Notepad", "meeting")]
+    public void Rules_match_as_documented(string exe, string? title, string expected)
+    {
+        Front(exe, title);
+        Assert.Equal(expected, Active);
+    }
+
+    [Fact]
+    public void Tab_switch_inside_the_same_window_switches_after_the_debounce()
+    {
+        Front("chrome.exe", "Inbox - Gmail - Google Chrome");
+        Assert.Equal("browse", Active);
+
+        _probe.Title = "Meet \u2013 abc-defg-hij - Google Chrome";
+        _events.RaiseTitle();
+        _h.Time.Advance(ProfilePlugin.Debounce - TimeSpan.FromMilliseconds(1));
+        Assert.Equal("browse", Active);
+        _h.Time.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.Equal("meeting", Active);
+    }
+
+    [Fact]
+    public void A_title_that_keeps_changing_does_not_postpone_the_switch()
+    {
+        Front("chrome.exe", "Inbox - Gmail - Google Chrome");
+        _probe.Title = "Meet - abc-defg-hij";
+        for (var i = 0; i < 5; i++)
+        {
+            _events.RaiseTitle();
+            _h.Time.Advance(TimeSpan.FromMilliseconds(50));
+        }
+        Assert.Equal("meeting", Active);
+    }
+
+    [Fact]
+    public void Window_titles_never_reach_the_tablet()
+    {
+        Front("chrome.exe", "Meet - secret-room - Google Chrome");
+        Assert.DoesNotContain("secret", _h.State("profile").GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void Without_title_rules_titles_are_never_read_and_title_events_are_ignored()
+    {
+        File.WriteAllText(_deck.FilePath, """
+            { "version": 1, "defaultProfile": "default",
+              "profiles": [ { "id": "default", "name": "Default", "tiles": [] } ],
+              "appProfiles": [ { "exe": "Zoom.exe", "profile": "default" } ] }
+            """);
+        Assert.True(_deck.Reload().Ok);
+        var reads = _probe.Reads;
+        _probe.TitleReads = 0;
+        _events.RaiseTitle();
+        _h.Time.Advance(ProfilePlugin.Debounce);
+        Front("chrome.exe", "anything");
+        Assert.Equal(0, _probe.TitleReads);
+        Assert.Equal(reads + 1, _probe.Reads);   // only the real foreground change was probed
+    }
+
+    [Theory]
+    [InlineData("""{ "profile": "default" }""")]                                    // neither exe nor title
+    [InlineData("""{ "title": "x", "profile": "default" }""")]                      // too short
+    [InlineData("""{ "exe": "chrome.exe", "title": "Meet", "profile": "nope" }""")]
+    public void Bad_title_rules_are_rejected(string rule)
+    {
+        var json = $$"""
+            { "version": 1, "defaultProfile": "default",
+              "profiles": [ { "id": "default", "name": "Default", "tiles": [] } ],
+              "appProfiles": [ {{rule}} ] }
+            """;
+        Assert.False(DeckConfigLoader.Load(json, new HashSet<string>()).Ok);
+    }
+
+    [Fact]
+    public void Same_exe_with_and_without_a_title_is_not_a_duplicate_but_a_repeat_is()
+    {
+        Assert.True(_deck.Reload().Ok);
+        var dup = Deck.Replace("""{ "title": "Zoom Meeting", "profile": "meeting" }""",
+            """{ "title": "Zoom Meeting", "profile": "meeting" }, { "title": "zoom meeting", "profile": "browse" }""");
+        var r = DeckConfigLoader.Load(dup, new HashSet<string>());
+        Assert.False(r.Ok);
+        Assert.Contains(r.Errors, e => e.Contains("mapped twice"));
+    }
 }
 
 public sealed class ProfilePluginTests : IDisposable
