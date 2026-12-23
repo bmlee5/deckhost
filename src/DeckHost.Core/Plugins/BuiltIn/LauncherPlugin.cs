@@ -10,6 +10,8 @@ namespace DeckHost.Core.Plugins.BuiltIn;
 public interface IProcessLauncher
 {
     void StartExecutable(string path);
+    /// <summary>A Store/MSIX app by AUMID, activated with no arguments.</summary>
+    void StartPackagedApp(string aumid);
     void OpenFolder(string path);
     void OpenUrl(Uri url);
 }
@@ -25,6 +27,8 @@ public sealed class WindowsProcessLauncher : IProcessLauncher
             WorkingDirectory = Path.GetDirectoryName(path) ?? "",
         });
     }
+
+    public void StartPackagedApp(string aumid) => StoreApps.Activate(aumid);
 
     public void OpenFolder(string path)
     {
@@ -111,6 +115,7 @@ public sealed class LauncherPlugin : DeckPluginBase
         {
             switch (entry.Kind)
             {
+                case AllowlistKind.App when entry.Pin == PinMode.Package: _launcher.StartPackagedApp(entry.Target); break;
                 case AllowlistKind.App: _launcher.StartExecutable(entry.Target); break;
                 case AllowlistKind.Folder: _launcher.OpenFolder(entry.Target); break;
                 case AllowlistKind.Url: _launcher.OpenUrl(PathPolicy.ValidateUrl(entry.Target)); break;
@@ -122,7 +127,7 @@ public sealed class LauncherPlugin : DeckPluginBase
         {
             return Task.FromResult(ActionResult.Fail(ResultCodes.NeedsAdmin));
         }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or AllowlistValidationException)
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or AllowlistValidationException or System.Runtime.InteropServices.COMException or ArgumentException)
         {
             Context.CreateLogger("DeckHost.Launcher").LogWarning("Launch of {Id} failed: {Message}", entry.Id, ex.Message);
             return Task.FromResult(ActionResult.Fail(ResultCodes.Error));

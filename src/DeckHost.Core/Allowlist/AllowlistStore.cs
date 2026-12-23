@@ -45,6 +45,18 @@ public sealed class AllowlistStore
         return Add(AllowlistKind.App, label, resolved, mode, value);
     }
 
+    /// <summary>Whatever the Tray app picker returned: a desktop exe or a Store app.</summary>
+    public AllowlistEntry AddInstalled(string label, Platform.InstalledApp app) =>
+        app.IsStoreApp ? AddStoreApp(label, app.Aumid!) : AddApp(label, app.ExePath);
+
+    /// <summary>A Store/MSIX app by AUMID ("PackageFamilyName!AppId"); it must be installed for this user.</summary>
+    public AllowlistEntry AddStoreApp(string label, string aumid)
+    {
+        if (!Platform.StoreApps.TryParseAumid(aumid, out var pfn)) throw new AllowlistValidationException("That is not a Store app id.");
+        if (!Platform.StoreApps.IsInstalled(pfn)) throw new AllowlistValidationException("That Store app is not installed for this Windows account.");
+        return Add(AllowlistKind.App, label, aumid, PinMode.Package, pfn);
+    }
+
     public AllowlistEntry AddFolder(string label, string path) =>
         Add(AllowlistKind.Folder, label, PathPolicy.ValidateFolder(path), PinMode.None, null);
 
@@ -97,6 +109,11 @@ public sealed class AllowlistStore
 
     private AllowlistEntry Repin(AllowlistEntry existing)
     {
+        if (existing.Pin == PinMode.Package)
+        {
+            if (!Platform.StoreApps.IsInstalled(existing.PinValue ?? "")) throw new AllowlistValidationException("That Store app is not installed any more.");
+            return existing with { ApprovedAt = _time.GetUtcNow() };
+        }
         var resolved = PathPolicy.ValidateExecutable(existing.Target);
         var (mode, value) = BinaryPinning.CreatePin(resolved);
         return existing with { Target = resolved, Pin = mode, PinValue = value, ApprovedAt = _time.GetUtcNow() };
@@ -156,7 +173,8 @@ public sealed class AllowlistStore
         && e.Kind switch
         {
             AllowlistKind.Url => Uri.TryCreate(e.Target, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttp || u.Scheme == Uri.UriSchemeHttps),
-            AllowlistKind.App or AllowlistKind.Folder => !e.Target.StartsWith(@"\\", StringComparison.Ordinal) && Path.IsPathFullyQualified(e.Target),
+            AllowlistKind.App when e.Pin == PinMode.Package => Platform.StoreApps.TryParseAumid(e.Target, out var pfn) && pfn == e.PinValue,
+            AllowlistKind.App or AllowlistKind.Folder => e.Pin != PinMode.Package && !e.Target.StartsWith(@"\\", StringComparison.Ordinal) && Path.IsPathFullyQualified(e.Target),
             AllowlistKind.Hotkey => Input.KeyChord.TryParse(e.Target, out _, out _),
             AllowlistKind.Snippet => !string.IsNullOrEmpty(e.Secret),
             _ => false,

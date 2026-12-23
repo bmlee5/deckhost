@@ -35,6 +35,10 @@ public static class BinaryPinning
                 var final = Win32Files.ResolveFinalPath(entry.Target);
                 return SamePath(final, entry.Target) ? VerifyOutcome.Ok : VerifyOutcome.Changed;
             }
+            case AllowlistKind.App when entry.Pin == PinMode.Package:
+                // The family name carries the publisher hash: same name + same signer, or it isn't this package.
+                if (!Platform.StoreApps.TryParseAumid(entry.Target, out var pfn) || pfn != entry.PinValue) return VerifyOutcome.Changed;
+                return Platform.StoreApps.IsInstalled(pfn) ? VerifyOutcome.Ok : VerifyOutcome.Missing;
             case AllowlistKind.App:
             {
                 if (!File.Exists(entry.Target)) return VerifyOutcome.Missing;

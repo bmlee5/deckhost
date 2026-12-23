@@ -230,11 +230,7 @@ internal sealed class DeckEditorForm : Form
         if (target is null) return null;
         if (_icons.TryGetValue(target, out var cached)) return cached;
         Image? image = null;
-        try
-        {
-            using var icon = Icon.ExtractAssociatedIcon(target);
-            image = icon?.ToBitmap();
-        }
+        try { image = AppIcons.ForTarget(target); }
         catch (Exception) { image = null; }
         _icons[target] = image;
         return image;
@@ -337,7 +333,7 @@ internal sealed class DeckEditorForm : Form
         var label = Prompt.Ask(this, "Tile label (max 12 characters):", InstalledApps.SuggestLabel(app));
         if (label is null) return;
         AllowlistEntry entry;
-        try { entry = _allowlist.AddApp(label, app.ExePath); }
+        try { entry = _allowlist.AddInstalled(label, app); }
         catch (AllowlistValidationException ex)
         {
             MessageBox.Show(this, ex.Message, "Not allowed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -462,7 +458,7 @@ internal sealed class DeckEditorForm : Form
     {
         var row = _rules.CurrentRow;
         if (row is null) return;
-        using var picker = new AppPickerForm([]);
+        using var picker = new AppPickerForm([], includeStoreApps: false);
         if (picker.ShowDialog(this) != DialogResult.OK || picker.Choice is not { } app) return;
         if (row.IsNewRow)
         {

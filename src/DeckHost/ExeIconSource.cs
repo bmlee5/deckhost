@@ -16,4 +16,7 @@ internal sealed class ExeIconSource : IIconSource
         bmp.Save(ms, ImageFormat.Png);
         return IconCache.Prefix + Convert.ToBase64String(ms.ToArray());
     }
+
+    public string? PackageLogoDataUri(string aumid) =>
+        StoreApps.LogoPng(aumid, 96) is { } png ? IconCache.Prefix + Convert.ToBase64String(png) : null;
 }

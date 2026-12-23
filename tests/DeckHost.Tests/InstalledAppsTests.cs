@@ -48,7 +48,7 @@ public sealed class InstalledAppsTests : IDisposable
     [Fact]
     public void Skips_shortcuts_that_need_arguments_or_are_not_plain_local_exes()
     {
-        Link(_user, "Discord.lnk", @"C:\Users\me\AppData\Local\Discord\Update.exe", "--processStart Discord.exe");
+        Link(_user, "Discord.lnk", @"C:\Gone\Discord\Update.exe", "--processStart Discord.exe");   // stub exe missing
         Link(_user, "Docs.lnk", @"C:\Python\python.exe", "-m pydoc -b");
         Link(_user, "Chrome Work.lnk", @"C:\Chrome\chrome.exe", "--profile-directory=\"Profile 2\"");
         Link(_user, "Manual.lnk", @"C:\App\manual.pdf");

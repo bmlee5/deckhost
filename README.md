@@ -44,7 +44,7 @@ Your data lives in `%LOCALAPPDATA%\DeckHost`:
 
 ### deck.json example
 
-To add an app, open **Tray → Allowlist → Add app...**. It lists the apps in your Start menu with their icons. Type part of the name (for example `word` or `chrome`), press Enter, and confirm the tile label. DeckHost then offers to copy the new action ID for `deck.json`. If an app isn't listed, use **Browse for .exe...** in the same window. Start-menu shortcuts that need launch options (for example Discord's or Python's module docs) aren't listed, because DeckHost never launches with arguments.
+To add an app, open **Tray → Allowlist → Add app...**. It lists your taskbar pins first, then every Start-menu and Microsoft Store app, with their icons. Type part of the name (for example `word` or `chrome`), press Enter, and confirm the tile label. DeckHost then offers to copy the new action ID for `deck.json`. If an app isn't listed, use **Browse for .exe...** in the same window. Start-menu shortcuts that need launch options (for example Discord's or Python's module docs) aren't listed, because DeckHost never launches with arguments.
 
 Each tile points to an allowlist ID. Copy IDs with **Allowlist → Copy id**. Paths, URLs and key combos are never written in `deck.json`.
 
@@ -149,4 +149,4 @@ The status badge reads **LIVE**, **STALE** (connected but the PC stopped answeri
 - The mixer shows apps that have an audio session on the default output device. Changing the default device in Windows moves the mixer to it on the next refresh (1 s).
 - Media controls work with apps that report to Windows media controls (Spotify, browsers, most players).
 - Other Windows user sessions on the same PC can reach `127.0.0.1`. The hashed device token is the only thing that authenticates the tablet.
-- Apps installed from the Microsoft Store can't be added to the allowlist in v1. Neither can apps that need launch arguments (for example Discord's `Update.exe --processStart`).
+- Apps that only work with launch arguments can't be added (DeckHost never passes arguments). Microsoft Store apps (new Teams, new Outlook, Claude...) and Squirrel apps such as Discord and Slack work.

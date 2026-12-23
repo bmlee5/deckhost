@@ -75,3 +75,6 @@ ShellLink
 IShellLinkW
 IPersistFile
 SLGP_FLAGS
+ApplicationActivationManager
+IApplicationActivationManager
+ACTIVATEOPTIONS

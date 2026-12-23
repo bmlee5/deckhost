@@ -315,6 +315,7 @@ internal sealed class FakeLauncher : IProcessLauncher
     public List<string> Calls { get; } = [];
     public Exception? Throw { get; set; }
     public void StartExecutable(string path) { if (Throw is not null) throw Throw; Calls.Add("exe:" + path); }
+    public void StartPackagedApp(string aumid) { if (Throw is not null) throw Throw; Calls.Add("store:" + aumid); }
     public void OpenFolder(string path) => Calls.Add("folder:" + path);
     public void OpenUrl(Uri url) => Calls.Add("url:" + url.AbsoluteUri);
 }

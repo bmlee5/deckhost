@@ -63,6 +63,7 @@ internal sealed class AllowlistForm : Form
                 PinMode.None => "trusted location",
                 PinMode.Authenticode => "signer: " + SignerName(e.PinValue),
                 PinMode.Sha256 => "sha256: " + e.PinValue?[..12] + "...",
+                PinMode.Package => "Store package: " + e.PinValue,
                 _ => "",
             };
             _list.Items.Add(new ListViewItem([e.Label, e.Id, e.Kind.ToString(), e.Target, pin]) { Tag = e.Id });
@@ -84,7 +85,7 @@ internal sealed class AllowlistForm : Form
         if (label is null) return;
         Try(() =>
         {
-            var entry = _store.AddApp(label, app.ExePath);
+            var entry = _store.AddInstalled(label, app);
             if (MessageBox.Show(this, $"Added \"{entry.Label}\".\n\nIts action id is {entry.Id}. Copy it to the clipboard for deck.json?",
                     "App added", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
                 Clipboard.SetText(entry.Id);
