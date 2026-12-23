@@ -63,7 +63,7 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
 
         _icon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = AppIcon,
             Text = "DeckHost",
             Visible = true,
             ContextMenuStrip = BuildMenu(),
@@ -107,6 +107,19 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
         SystemEvents.SessionSwitch += OnSessionSwitch;
         _ = StartServerAsync();
         StartAdb();
+    }
+
+    /// <summary>The deck icon embedded in the exe (ApplicationIcon), at the tray's small-icon size.</summary>
+    private static readonly Icon AppIcon = LoadAppIcon();
+
+    private static Icon LoadAppIcon()
+    {
+        try
+        {
+            return Icon.ExtractIcon(Environment.ProcessPath ?? Application.ExecutablePath, 0, SystemInformation.SmallIconSize.Width)
+                ?? SystemIcons.Application;
+        }
+        catch (Exception) { return SystemIcons.Application; }
     }
 
     private IReadOnlySet<string> KnownActionIds() => _runtime.Registry.KnownActionIds();
@@ -163,7 +176,7 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
         {
             _server = await DeckServer.StartAsync(new DeckServerOptions { LoggerFactory = _loggers }, _devices, _pairing, _runtime);
             _serverItem.Text = $"Server: 127.0.0.1:{_server.Port}";
-            _icon.Icon = SystemIcons.Application;
+            _icon.Icon = AppIcon;
             _icon.Text = "DeckHost - running";
         }
         catch (PortInUseException ex)

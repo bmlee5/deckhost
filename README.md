@@ -12,7 +12,18 @@ DeckHost is a Windows tray app. It serves a small web page to the tablet over US
 - [.NET 10 Desktop Runtime and ASP.NET Core Runtime](https://dotnet.microsoft.com/download/dotnet/10.0). If they're missing, Windows shows a download prompt the first time you start DeckHost.
 - [Android platform-tools](https://developer.android.com/tools/releases/platform-tools) (`adb.exe`). DeckHost finds it on `PATH`, in the Android SDK folder or in the WinGet links folder, or you can set the path in Settings.
 
-## Build and run
+## Install (double-click)
+
+Double-click **`Install DeckHost.cmd`** in this folder. It does four things:
+
+1. Builds a Release copy into `%LOCALAPPDATA%\Programs\DeckHost`. No admin rights are needed.
+2. Adds **DeckHost** shortcuts to the Desktop and the Start menu.
+3. Points **Start with Windows** at the installed copy, if you had it turned on.
+4. Starts DeckHost.
+
+After that, start DeckHost from the shortcut and stop it with **tray icon → Exit**. To update after pulling new code, exit DeckHost and double-click the installer again. Your pairing, allowlist and `deck.json` stay where they are.
+
+## Build and run (development)
 
 ```powershell
 dotnet build DeckHost.slnx
