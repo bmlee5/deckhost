@@ -15,20 +15,24 @@ internal sealed class HotkeyForm : Form
     private readonly Label _status = new() { AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(320, 0) };
     private bool _winDown;
 
-    public HotkeyForm()
+    public HotkeyForm(string? initialLabel = null, string? initialChord = null)
     {
-        Text = "Add hotkey";
+        var editing = initialLabel is not null || initialChord is not null;
+        Text = editing ? "Edit hotkey" : "Add hotkey";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
-        var ok = new Button { Text = "Add", DialogResult = DialogResult.None, AutoSize = true };
+        var ok = new Button { Text = editing ? "Save" : "Add", DialogResult = DialogResult.None, AutoSize = true };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
         ok.Click += (_, _) => Accept();
         AcceptButton = null; // Enter must be recordable
         CancelButton = null; // Esc too
+
+        _label.Text = initialLabel ?? "";
+        _chord.Text = initialChord ?? "";
 
         _chord.PreviewKeyDown += (_, e) => { if (_record.Checked) e.IsInputKey = true; };
         _chord.KeyDown += OnChordKeyDown;
@@ -95,29 +99,32 @@ internal sealed class SnippetForm : Form
     private readonly TextBox _text = new() { Width = 420, Height = 180, Multiline = true, ScrollBars = ScrollBars.Vertical, AcceptsReturn = true, MaxLength = SnippetVault.MaxLength };
     private readonly Label _count = new() { AutoSize = true, ForeColor = Color.DimGray };
 
-    public SnippetForm()
+    public SnippetForm(string? initialLabel = null, string? initialText = null)
     {
-        Text = "Add snippet";
+        var editing = initialLabel is not null || initialText is not null;
+        Text = editing ? "Edit snippet" : "Add snippet";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
 
-        var ok = new Button { Text = "Add", AutoSize = true };
+        var ok = new Button { Text = editing ? "Save" : "Add", AutoSize = true };
         var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, AutoSize = true };
         ok.Click += (_, _) =>
         {
             if (LabelText.Length == 0 || SnippetText.Length == 0)
             {
-                MessageBox.Show(this, "Enter a label and some text.", "Add snippet", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, "Enter a label and some text.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             DialogResult = DialogResult.OK;
         };
         CancelButton = cancel;
         _text.TextChanged += (_, _) => _count.Text = $"{_text.TextLength:N0} / {SnippetVault.MaxLength:N0}";
-        _count.Text = $"0 / {SnippetVault.MaxLength:N0}";
+        _label.Text = initialLabel ?? "";
+        _text.Text = initialText ?? "";
+        _count.Text = $"{_text.TextLength:N0} / {SnippetVault.MaxLength:N0}";
 
         var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Padding = new Padding(10), WrapContents = false };
         var buttons = new FlowLayoutPanel { AutoSize = true };

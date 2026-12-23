@@ -77,9 +77,98 @@ public sealed class AllowlistStore
         return Add(AllowlistKind.Snippet, label, $"{text.Length} chars", PinMode.None, null, secret);
     }
 
+    public const int MaxMacroSteps = 8;
+    public const int MaxMacroDelayMs = 2000;
+
+    /// <summary>Ordered scene of existing non-confirm, non-macro actions.</summary>
+    public AllowlistEntry AddMacro(string label, IReadOnlyList<MacroStep> steps)
+    {
+        var clean = ValidateMacroSteps(steps);
+        return Add(AllowlistKind.Macro, label, $"{clean.Count} step(s)", PinMode.None, null, steps: clean);
+    }
+
+    public AllowlistEntry UpdateMacro(string id, string label, IReadOnlyList<MacroStep> steps)
+    {
+        var existing = Get(id) ?? throw new AllowlistValidationException("Unknown allowlist entry.");
+        if (existing.Kind != AllowlistKind.Macro) throw new AllowlistValidationException("Not a macro entry.");
+        label = CheckLabel(label);
+        var clean = ValidateMacroSteps(steps);
+        var updated = existing with { Label = label, Target = $"{clean.Count} step(s)", Steps = clean, ApprovedAt = _time.GetUtcNow() };
+        Replace(updated);
+        return updated;
+    }
+
+    private static List<MacroStep> ValidateMacroSteps(IReadOnlyList<MacroStep> steps)
+    {
+        if (steps is null || steps.Count == 0 || steps.Count > MaxMacroSteps)
+            throw new AllowlistValidationException($"A macro needs 1-{MaxMacroSteps} steps.");
+        var clean = new List<MacroStep>(steps.Count);
+        foreach (var s in steps)
+        {
+            var id = s.ActionId?.Trim() ?? "";
+            if (id.Length == 0) throw new AllowlistValidationException("Every macro step needs an action.");
+            if (id.StartsWith("macro.", StringComparison.Ordinal))
+                throw new AllowlistValidationException("Macros cannot call other macros.");
+            if (id.StartsWith("debug.", StringComparison.Ordinal) || id.StartsWith("mixer.", StringComparison.Ordinal) || id.StartsWith("power.", StringComparison.Ordinal))
+                throw new AllowlistValidationException($"'{id}' cannot be used in a macro.");
+            if (s.DelayMs is < 0 or > MaxMacroDelayMs)
+                throw new AllowlistValidationException($"Step delay must be 0-{MaxMacroDelayMs} ms.");
+            clean.Add(new MacroStep(id, s.DelayMs));
+        }
+        return clean;
+    }
+
     /// <summary>Plaintext of a snippet entry, decrypted on demand; null if missing or undecryptable.</summary>
     public string? RevealSnippet(string id) =>
         Get(id) is { Kind: AllowlistKind.Snippet } e ? SnippetVault.Unprotect(e.Secret) : null;
+
+    public AllowlistEntry UpdateLabel(string id, string label)
+    {
+        var existing = Get(id) ?? throw new AllowlistValidationException("Unknown allowlist entry.");
+        label = CheckLabel(label);
+        var updated = existing with { Label = label, ApprovedAt = _time.GetUtcNow() };
+        Replace(updated);
+        return updated;
+    }
+
+    public AllowlistEntry UpdateUrl(string id, string label, string url)
+    {
+        var existing = Get(id) ?? throw new AllowlistValidationException("Unknown allowlist entry.");
+        if (existing.Kind != AllowlistKind.Url) throw new AllowlistValidationException("Not a URL entry.");
+        label = CheckLabel(label);
+        var updated = existing with { Label = label, Target = PathPolicy.ValidateUrl(url).AbsoluteUri, ApprovedAt = _time.GetUtcNow() };
+        Replace(updated);
+        return updated;
+    }
+
+    public AllowlistEntry UpdateHotkey(string id, string label, string chord)
+    {
+        var existing = Get(id) ?? throw new AllowlistValidationException("Unknown allowlist entry.");
+        if (existing.Kind != AllowlistKind.Hotkey) throw new AllowlistValidationException("Not a hotkey entry.");
+        label = CheckLabel(label);
+        if (!Input.KeyChord.TryParse(chord, out var parsed, out var error)) throw new AllowlistValidationException(error!);
+        var updated = existing with { Label = label, Target = parsed!.ToString(), ApprovedAt = _time.GetUtcNow() };
+        Replace(updated);
+        return updated;
+    }
+
+    public AllowlistEntry UpdateSnippet(string id, string label, string text)
+    {
+        var existing = Get(id) ?? throw new AllowlistValidationException("Unknown allowlist entry.");
+        if (existing.Kind != AllowlistKind.Snippet) throw new AllowlistValidationException("Not a snippet entry.");
+        label = CheckLabel(label);
+        var secret = SnippetVault.Protect(text);
+        var updated = existing with { Label = label, Target = $"{text.Length} chars", Secret = secret, ApprovedAt = _time.GetUtcNow() };
+        Replace(updated);
+        return updated;
+    }
+
+    private static string CheckLabel(string label)
+    {
+        label = label.Trim();
+        if (label.Length is 0 or > 12) throw new AllowlistValidationException("Label must be 1-12 characters.");
+        return label;
+    }
 
     /// <summary>Re-approve after a <see cref="VerifyOutcome.Changed"/> (e.g. the user updated an unsigned tool).</summary>
     public AllowlistEntry Reapprove(string id)
@@ -119,10 +208,10 @@ public sealed class AllowlistStore
         return existing with { Target = resolved, Pin = mode, PinValue = value, ApprovedAt = _time.GetUtcNow() };
     }
 
-    private AllowlistEntry Add(AllowlistKind kind, string label, string target, PinMode mode, string? value, string? secret = null)
+    private AllowlistEntry Add(AllowlistKind kind, string label, string target, PinMode mode, string? value,
+        string? secret = null, IReadOnlyList<MacroStep>? steps = null)
     {
-        label = label.Trim();
-        if (label.Length is 0 or > 12) throw new AllowlistValidationException("Label must be 1-12 characters.");
+        label = CheckLabel(label);
         AllowlistEntry entry;
         lock (_gate)
         {
@@ -135,6 +224,7 @@ public sealed class AllowlistStore
                 Pin = mode,
                 PinValue = value,
                 Secret = secret,
+                Steps = steps,
                 ApprovedAt = _time.GetUtcNow(),
             };
             _entries.Add(entry);
@@ -177,6 +267,13 @@ public sealed class AllowlistStore
             AllowlistKind.App or AllowlistKind.Folder => e.Pin != PinMode.Package && !e.Target.StartsWith(@"\\", StringComparison.Ordinal) && Path.IsPathFullyQualified(e.Target),
             AllowlistKind.Hotkey => Input.KeyChord.TryParse(e.Target, out _, out _),
             AllowlistKind.Snippet => !string.IsNullOrEmpty(e.Secret),
+            AllowlistKind.Macro => e.Steps is { Count: > 0 and <= MaxMacroSteps }
+                && e.Steps.All(s => !string.IsNullOrWhiteSpace(s.ActionId)
+                    && !s.ActionId.StartsWith("macro.", StringComparison.Ordinal)
+                    && !s.ActionId.StartsWith("power.", StringComparison.Ordinal)
+                    && !s.ActionId.StartsWith("debug.", StringComparison.Ordinal)
+                    && !s.ActionId.StartsWith("mixer.", StringComparison.Ordinal)
+                    && s.DelayMs is >= 0 and <= MaxMacroDelayMs),
             _ => false,
         };
 

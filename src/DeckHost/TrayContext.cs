@@ -38,6 +38,9 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
     private readonly WorkstationLock _lock = new(SecureDesktop.IsActive);
     private readonly DeckRuntime _runtime;
     private readonly WeatherPlugin _weather;
+    private readonly MarketPlugin _market;
+    private readonly AiUsagePlugin _ai;
+    private readonly PomodoroPlugin _pomodoro;
     private readonly PowerPlugin _power;
     private readonly ForegroundWatcher _foreground = new();
 
@@ -68,28 +71,52 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
             Visible = true,
             ContextMenuStrip = BuildMenu(),
         };
-        _icon.DoubleClick += (_, _) => ShowPairing();
+        _icon.DoubleClick += (_, _) => { if (_devices.List().Count > 0) ShowDeckEditor(); else ShowPairing(); };
 
         var foregroundProbe = new WindowsForegroundProbe();
+        var injectionGuard = new InjectionGuard(foregroundProbe, new WindowsKeyboard());
         _runtime = new DeckRuntime(new DeckRuntimeOptions
         {
             LoggerFactory = _loggers,
             Notifier = this,
             Lock = _lock,
-            InjectionGuard = new InjectionGuard(foregroundProbe, new WindowsKeyboard()),
+            InjectionGuard = injectionGuard,
+            NightDim = () => _settings.Current.NightDim,
+            WorldClocks = () => _settings.Current.WorldClocks,
+            WebVersion = DeckRuntime.ComputeWebVersion(Path.Combine(AppContext.BaseDirectory, "wwwroot")),
         });
         _deck = new DeckConfigService(_paths.DeckFile, KnownActionIds);
         _weather = new WeatherPlugin(Http, () => _settings.Current.Weather);
+        _market = new MarketPlugin(Http, () => _settings.Current.Market);
+        _ai = new AiUsagePlugin(
+            alertFilePath: Path.Combine(_paths.Root, "agent-alert.json"),
+            claudeLimitsFile: Path.Combine(_paths.Root, "claude-limits.json"),
+            settings: () => _settings.Current.Ai,
+            agy: new AgyCliRunner(() => _settings.Current.Ai.AgyPathOverride));
+        _pomodoro = new PomodoroPlugin(() => _settings.Current.Pomodoro);
         _power = new PowerPlugin(new WindowsPowerApi(() => _hiddenWindow.Handle));
+        var clipboard = new Win32Clipboard(() => _hiddenWindow.Handle);
         var registry = _runtime.Registry;
         registry.Add(new DebugPlugin());
-        registry.Add(new SystemPlugin(() => new PdhSystemSampler(), openTaskManager: WindowsProcessLauncher.OpenTaskManager));
+        registry.Add(new SystemPlugin(
+            () => new PdhSystemSampler(),
+            openTaskManager: WindowsProcessLauncher.OpenTaskManager,
+            gpuProbe: new NvidiaSmiProbe(),
+            pingProbe: new SystemNetPingProbe(),
+            readDrives: DriveInfoProbe.Read,
+            readHardware: HardwareInfo.Read,
+            readUptimeSec: () => Environment.TickCount64 / 1000));
         registry.Add(_weather);
+        registry.Add(_market);
+        registry.Add(_ai);
         var icons = new ExeIconSource();
-        registry.Add(new LauncherPlugin(_allowlist, new WindowsProcessLauncher(), icons));
-        registry.Add(new PomodoroPlugin(() => _settings.Current.Pomodoro));
+        registry.Add(new LauncherPlugin(_allowlist, new WindowsProcessLauncher(), icons, new WindowsWindowFocuser()));
+        registry.Add(_pomodoro);
         registry.Add(_power);
-        registry.Add(new InputPlugin(_allowlist, new Win32Clipboard(() => _hiddenWindow.Handle)));
+        registry.Add(new InputPlugin(_allowlist, clipboard));
+        registry.Add(new WindowSnapPlugin());
+        registry.Add(new ClipboardPlugin(clipboard));
+        registry.Add(new MacroPlugin(_allowlist, registry, _lock, injectionGuard));
         registry.Add(new MicPlugin(() => new WasapiMic()));
         registry.Add(new MixerPlugin(() => new WasapiMixer(), icons: icons));
         registry.Add(new MediaPlugin(async () => await SmtcMedia.CreateAsync()));
@@ -105,6 +132,7 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
 
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.TimeChanged += OnTimeChanged;
         _ = StartServerAsync();
         StartAdb();
     }
@@ -226,6 +254,8 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
         else if (e.Reason == SessionSwitchReason.SessionUnlock) _lock.SetSessionLocked(false);
     }
 
+    private void OnTimeChanged(object? sender, EventArgs e) => _runtime.RefreshHost();
+
     private void ShowPairing()
     {
         if (_pairingForm is { IsDisposed: false }) { _pairingForm.Activate(); return; }
@@ -243,7 +273,7 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
     private void ShowAllowlist()
     {
         if (_allowlistForm is { IsDisposed: false }) { _allowlistForm.Activate(); return; }
-        _allowlistForm = new AllowlistForm(_allowlist);
+        _allowlistForm = new AllowlistForm(_allowlist, _deck, _runtime.Registry.TileChoices);
         _allowlistForm.Show();
     }
 
@@ -256,10 +286,13 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
 
     private void ShowSettings()
     {
-        using var form = new SettingsForm(_settings.Current, AdbTracker.LocateAdb(null));
+        using var form = new SettingsForm(_settings.Current, AdbTracker.LocateAdb(null), _adb?.Devices);
         if (form.ShowDialog() != DialogResult.OK) return;
         var before = _settings.Current;
         _settings.Update(_ => form.Result);
+        _runtime.RefreshHost();
+        if (before.Market != form.Result.Market) _ = _market.RefreshAsync(force: false);
+        if (before.Ai != form.Result.Ai) _ai.RefreshSettings();
         if (before.AdbPathOverride != form.Result.AdbPathOverride) _ = RestartAdbAsync();
         else _adb?.RequestReapply();
     }
@@ -285,6 +318,7 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
             return;
         }
         _settings.Update(s => s with { Pomodoro = new PomodoroSettings(w, b) });
+        _pomodoro.RefreshSettings();
         Notify("Pomodoro", $"Focus {w} min, break {b} min. Applies from the next session.", ToolTipIcon.Info);
     }
 
@@ -339,6 +373,7 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
     {
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+        SystemEvents.TimeChanged -= OnTimeChanged;
         _icon.Visible = false;
         var shutdown = Task.Run(async () =>
         {

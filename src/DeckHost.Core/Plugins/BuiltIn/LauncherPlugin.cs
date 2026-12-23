@@ -67,13 +67,15 @@ public sealed class LauncherPlugin : DeckPluginBase
     private const int ErrorElevationRequired = 740;
     private readonly AllowlistStore _store;
     private readonly IProcessLauncher _launcher;
+    private readonly IWindowFocuser? _focuser;
     private readonly Func<string, string?> _icon;
     private int _iconGeneration;
 
-    public LauncherPlugin(AllowlistStore store, IProcessLauncher launcher, IIconSource? icons = null)
+    public LauncherPlugin(AllowlistStore store, IProcessLauncher launcher, IIconSource? icons = null, IWindowFocuser? focuser = null)
     {
         _store = store;
         _launcher = launcher;
+        _focuser = focuser;
         _icon = IconCache.Cached(icons);
         _store.Changed += OnStoreChanged;
     }
@@ -124,10 +126,23 @@ public sealed class LauncherPlugin : DeckPluginBase
 
         try
         {
+            var forceNew = args is { ValueKind: JsonValueKind.Object } a
+                && a.TryGetProperty("mode", out var mode)
+                && mode.ValueKind == JsonValueKind.String
+                && string.Equals(mode.GetString(), "new", StringComparison.OrdinalIgnoreCase);
+
             switch (entry.Kind)
             {
-                case AllowlistKind.App when entry.Pin == PinMode.Package: _launcher.StartPackagedApp(entry.Target); break;
-                case AllowlistKind.App: _launcher.StartExecutable(entry.Target); break;
+                case AllowlistKind.App when entry.Pin == PinMode.Package:
+                    if (!forceNew && _focuser?.TryFocusOrCycle(entry.Target, isStoreApp: true) == true)
+                        return Task.FromResult(ActionResult.Success(new { focused = true }));
+                    _launcher.StartPackagedApp(entry.Target);
+                    break;
+                case AllowlistKind.App:
+                    if (!forceNew && _focuser?.TryFocusOrCycle(entry.Target, isStoreApp: false) == true)
+                        return Task.FromResult(ActionResult.Success(new { focused = true }));
+                    _launcher.StartExecutable(entry.Target);
+                    break;
                 case AllowlistKind.Folder: _launcher.OpenFolder(entry.Target); break;
                 case AllowlistKind.Url: _launcher.OpenUrl(PathPolicy.ValidateUrl(entry.Target)); break;
                 default: return Task.FromResult(ActionResult.Fail(ResultCodes.UnknownAction));

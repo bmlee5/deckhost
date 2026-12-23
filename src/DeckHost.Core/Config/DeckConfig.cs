@@ -3,7 +3,7 @@ using Json.Schema;
 
 namespace DeckHost.Core.Config;
 
-public sealed record DeckTile(int Slot, string Label, string Action);
+public sealed record DeckTile(int Slot, string Label, string Action, string? Icon = null, string? Color = null, string? Target = null);
 public sealed record DeckProfile(string Id, string Name, IReadOnlyList<DeckTile> Tiles);
 /// <summary>
 /// Foreground → profile rule. <see cref="Exe"/> matches the exe name; <see cref="Title"/> matches text inside the
@@ -84,6 +84,7 @@ public static class DeckConfigLoader
     private static List<string> CrossCheck(DeckConfig config, IReadOnlySet<string> known)
     {
         var errors = new List<string>();
+        var allProfileIds = config.Profiles.Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
         var profileIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in config.Profiles)
         {
@@ -94,6 +95,8 @@ public static class DeckConfigLoader
                 if (!slots.Add(t.Slot)) errors.Add($"Profile '{p.Id}': slot {t.Slot} is used twice.");
                 if (!known.Contains(t.Action))
                     errors.Add($"Profile '{p.Id}' slot {t.Slot}: unknown action '{t.Action}'. Add it to the allowlist in the Tray first.");
+                if (t.Target is not null && !allProfileIds.Contains(t.Target))
+                    errors.Add($"Profile '{p.Id}' slot {t.Slot}: unknown target profile '{t.Target}'.");
             }
         }
         if (!profileIds.Contains(config.DefaultProfile))

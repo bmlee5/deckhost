@@ -5,7 +5,7 @@
 const WAITING = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width, initial-scale=1">' +
   '<meta http-equiv="refresh" content="3"><title>DeckHost</title>' +
-  '<style>html,body{margin:0;height:100%;background:#000;color:#fff;font-family:system-ui,sans-serif}' +
+  '<style>html,body{margin:0;height:100%;background:#16181c;color:#fff;font-family:system-ui,sans-serif}' +
   'body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}' +
   'h1{margin:0;font-size:44px;letter-spacing:.08em;color:#ffb300}p{margin:0;font-size:20px;color:#9a9a9a}</style>' +
   '</head><body><h1>WAITING FOR PC</h1><p>Retrying every 3 seconds...</p></body></html>';

@@ -53,10 +53,29 @@ internal sealed class DeckEditorForm : Form
     private Point _dragStart;
     private int _dragSlot = -1;
 
+    private static readonly string[] IconNames =
+    [
+        "(Auto)", "apps", "mic", "play", "pause", "next", "prev", "lock", "moon", "display",
+        "timer", "refresh", "skip", "pin", "cloud", "sun", "folder", "folderOpen", "globe",
+        "keyboard", "text", "speaker", "bolt", "snapLeft", "snapRight", "maximize", "monitor",
+        "desktopPrev", "desktopNext", "desktopNew",
+        "clipboard", "macro", "sparkle", "chart", "clock", "back", "palette",
+    ];
+    private static readonly string[] ColorNames =
+    [
+        "(Auto)", "green", "red", "pink", "orange", "yellow", "blue", "indigo", "purple", "teal", "gray", "slate",
+    ];
+
     private sealed record ProfileItem(string Id, string Name)
     {
         public override string ToString() => Name;
     }
+
+    private readonly ComboBox _iconBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 110 };
+    private readonly ComboBox _colorBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
+    private readonly ComboBox _targetBox = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+    private readonly Label _targetLabel = new() { Dock = DockStyle.Top, Height = 18, Text = "Folder target profile:" };
+    private readonly Button _addNew = new() { Text = "Add new \u25BE", AutoSize = true };
 
     public DeckEditorForm(DeckConfigService deck, AllowlistStore allowlist, Func<IReadOnlyList<ActionChoice>> choices)
     {
@@ -114,6 +133,7 @@ internal sealed class DeckEditorForm : Form
         bar.Controls.Add(MakeButton("Rename...", RenameProfile));
         bar.Controls.Add(MakeButton("Delete", DeleteProfile));
         bar.Controls.Add(MakeButton("Make default", MakeDefault));
+        bar.Controls.Add(MakeButton("Tools tab", EnsureToolsTab));
         _profileBox.SelectedIndexChanged += (_, _) =>
         {
             if (_filling || _profileBox.SelectedItem is not ProfileItem p) return;
@@ -153,11 +173,35 @@ internal sealed class DeckEditorForm : Form
         var side = new Panel { Dock = DockStyle.Right, Width = 340, Padding = new Padding(8, 6, 0, 0) };
         _actions.Columns.Add("Action", 190);
         _actions.Columns.Add("Id", 120);
+        var addMenu = new ContextMenuStrip();
+        addMenu.Items.Add("App...", null, (_, _) => AddApp());
+        addMenu.Items.Add("Folder...", null, (_, _) => AddFolder());
+        addMenu.Items.Add("URL...", null, (_, _) => AddUrl());
+        addMenu.Items.Add("Hotkey...", null, (_, _) => AddHotkey());
+        addMenu.Items.Add("Snippet...", null, (_, _) => AddSnippet());
+        addMenu.Items.Add("Scene macro...", null, (_, _) => AddMacro());
+        _addNew.Click += (_, _) => addMenu.Show(_addNew, new Point(0, _addNew.Height));
+
         var actionButtons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 36 };
-        actionButtons.Controls.AddRange([_use, _clear, MakeButton("Add app...", AddApp)]);
+        actionButtons.Controls.AddRange([_use, _clear, _addNew]);
+
+        _iconBox.Items.AddRange(IconNames);
+        _colorBox.Items.AddRange(ColorNames);
+        _iconBox.SelectedIndex = 0;
+        _colorBox.SelectedIndex = 0;
+        _iconBox.SelectedIndexChanged += (_, _) => OnStyleEdited();
+        _colorBox.SelectedIndexChanged += (_, _) => OnStyleEdited();
+        _targetBox.SelectedIndexChanged += (_, _) => OnStyleEdited();
+        var styleRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 28, WrapContents = false };
+        styleRow.Controls.AddRange([new Label { Text = "Icon:", AutoSize = true, Padding = new Padding(0, 5, 0, 0) }, _iconBox,
+            new Label { Text = "Color:", AutoSize = true, Padding = new Padding(4, 5, 0, 0) }, _colorBox]);
+
         side.Controls.Add(_actions);
         side.Controls.Add(_search);
-        side.Controls.Add(new Label { Dock = DockStyle.Top, Height = 26, Padding = new Padding(0, 8, 0, 0), Text = "Choose an action (double-click to use it):" });
+        side.Controls.Add(new Label { Dock = DockStyle.Top, Height = 24, Padding = new Padding(0, 6, 0, 0), Text = "Choose an action (double-click to use it):" });
+        side.Controls.Add(_targetBox);
+        side.Controls.Add(_targetLabel);
+        side.Controls.Add(styleRow);
         side.Controls.Add(_actionNow);
         side.Controls.Add(_labelBox);
         side.Controls.Add(new Label { Dock = DockStyle.Top, Height = 20, Text = $"Tile label (up to {DeckEdits.MaxLabel} characters):" });
@@ -243,8 +287,21 @@ internal sealed class DeckEditorForm : Form
         _slotTitle.Text = $"Tile {slot + 1}  (row {slot / Columns + 1}, column {slot % Columns + 1})";
         _filling = true;
         _labelBox.Text = tile?.Label ?? "";
+        _iconBox.SelectedItem = tile?.Icon is not null && IconNames.Contains(tile.Icon) ? tile.Icon : "(Auto)";
+        _colorBox.SelectedItem = tile?.Color is not null && ColorNames.Contains(tile.Color) ? tile.Color : "(Auto)";
+        var isFolderAction = tile?.Action == "profile.open";
+        _targetBox.Items.Clear();
+        foreach (var p in _draft.Profiles) _targetBox.Items.Add(new ProfileItem(p.Id, p.Name));
+        _targetBox.SelectedItem = tile?.Target is not null
+            ? _targetBox.Items.Cast<ProfileItem>().FirstOrDefault(p => p.Id == tile.Target)
+            : _targetBox.Items.Count > 0 ? _targetBox.Items[0] : null;
         _filling = false;
         _labelBox.Enabled = tile is not null;
+        _iconBox.Enabled = tile is not null;
+        _colorBox.Enabled = tile is not null;
+        _targetLabel.Visible = isFolderAction;
+        _targetBox.Visible = isFolderAction;
+        _targetBox.Enabled = isFolderAction;
         _clear.Enabled = tile is not null;
         var choice = tile is null ? null : _choices().FirstOrDefault(c => c.Id == tile.Action);
         _actionNow.Text = tile is null ? "Empty. Pick an action below." : choice is null
@@ -292,7 +349,8 @@ internal sealed class DeckEditorForm : Form
         var previous = current is null ? null : _choices().FirstOrDefault(x => x.Id == current.Action);
         var keepLabel = current is not null && previous is not null && current.Label != DeckEdits.FitLabel(previous.Label);
         var label = keepLabel ? current!.Label : DeckEdits.FitLabel(c.Label);
-        _draft = DeckEdits.SetTile(_draft, _profile, _slot, label, c.Id);
+        var defaultTarget = c.Id == "profile.open" ? _draft.Profiles.FirstOrDefault(p => p.Id != _profile)?.Id ?? _profile : null;
+        _draft = DeckEdits.SetTile(_draft, _profile, _slot, label, c.Id, current?.Icon, current?.Color, defaultTarget);
         Changed();
         _labelBox.Focus();
         _labelBox.SelectAll();
@@ -303,8 +361,20 @@ internal sealed class DeckEditorForm : Form
         if (_filling) return;
         var tile = DeckEdits.Tile(_draft, _profile, _slot);
         if (tile is null || string.IsNullOrWhiteSpace(_labelBox.Text)) return;
-        _draft = DeckEdits.SetTile(_draft, _profile, _slot, _labelBox.Text, tile.Action);
+        _draft = DeckEdits.SetTile(_draft, _profile, _slot, _labelBox.Text, tile.Action, tile.Icon, tile.Color, tile.Target);
         RenderTiles();
+        UpdateStatus();
+    }
+
+    private void OnStyleEdited()
+    {
+        if (_filling) return;
+        var tile = DeckEdits.Tile(_draft, _profile, _slot);
+        if (tile is null) return;
+        var icon = _iconBox.SelectedItem is string s && s != "(Auto)" ? s : null;
+        var color = _colorBox.SelectedItem is string c && c != "(Auto)" ? c : null;
+        var target = tile.Action == "profile.open" && _targetBox.SelectedItem is ProfileItem pi ? pi.Id : null;
+        _draft = DeckEdits.SetTileStyle(_draft, _profile, _slot, icon, color, target);
         UpdateStatus();
     }
 
@@ -339,12 +409,79 @@ internal sealed class DeckEditorForm : Form
             MessageBox.Show(this, ex.Message, "Not allowed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
+        PlaceIfEmpty(entry);
+    }
+
+    private void AddFolder()
+    {
+        using var dialog = new FolderBrowserDialog { Description = "Choose a folder to open" };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        var label = Prompt.Ask(this, "Tile label (max 12 characters):", Path.GetFileName(dialog.SelectedPath.TrimEnd('\\')));
+        if (label is null) return;
+        TryAdd(() => _allowlist.AddFolder(label, dialog.SelectedPath));
+    }
+
+    private void AddUrl()
+    {
+        var url = Prompt.Ask(this, "URL (http:// or https:// only):", "https://");
+        if (url is null) return;
+        var label = Prompt.Ask(this, "Tile label (max 12 characters):", Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host : "");
+        if (label is null) return;
+        TryAdd(() => _allowlist.AddUrl(label, url));
+    }
+
+    private void AddHotkey()
+    {
+        using var form = new HotkeyForm();
+        if (form.ShowDialog(this) != DialogResult.OK || form.Chord is null) return;
+        TryAdd(() => _allowlist.AddHotkey(form.LabelText, form.Chord.ToString()));
+    }
+
+    private void AddSnippet()
+    {
+        using var form = new SnippetForm();
+        if (form.ShowDialog(this) != DialogResult.OK) return;
+        TryAdd(() => _allowlist.AddSnippet(form.LabelText, form.SnippetText));
+    }
+
+    private void AddMacro()
+    {
+        using var form = new MacroForm(_choices());
+        if (form.ShowDialog(this) != DialogResult.OK) return;
+        TryAdd(() => _allowlist.AddMacro(form.LabelText, form.Steps));
+    }
+
+    private void TryAdd(Func<AllowlistEntry> create)
+    {
+        try
+        {
+            var entry = create();
+            PlaceIfEmpty(entry);
+        }
+        catch (AllowlistValidationException ex)
+        {
+            MessageBox.Show(this, ex.Message, "Not allowed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    private void PlaceIfEmpty(AllowlistEntry entry)
+    {
         FillActions();
         if (DeckEdits.Tile(_draft, _profile, _slot) is null)
         {
             _draft = DeckEdits.SetTile(_draft, _profile, _slot, entry.Label, entry.Id);
             Changed();
         }
+    }
+
+    private void EnsureToolsTab()
+    {
+        var had = _draft.Profiles.Any(p => p.Id == "tools");
+        _draft = DeckEdits.EnsureToolsProfile(_draft, _choices().Select(c => c.Id).ToHashSet(StringComparer.Ordinal));
+        _profile = "tools";
+        FillProfiles();
+        SelectSlot(_slot);
+        if (!had) UpdateStatus();
     }
 
     private void OnAllowlistChanged()

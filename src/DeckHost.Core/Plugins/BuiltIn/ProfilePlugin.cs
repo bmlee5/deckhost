@@ -17,6 +17,8 @@ public sealed class ProfilePlugin : DeckPluginBase
     private readonly IForegroundProbe _probe;
     private readonly object _gate = new();
     private ITimer? _debounce;
+    private readonly Stack<string> _backStack = new();
+    private const int MaxBackStack = 8;
     private bool _locked;
     private string _active = "default";
     private string? _exe;
@@ -34,7 +36,12 @@ public sealed class ProfilePlugin : DeckPluginBase
     public override IReadOnlyList<string> StateTopics { get; } = ["profile"];
 
     public override IReadOnlyList<DeckActionInfo> Actions { get; } =
-        [new("profile.lock", "Lock profile", AllowedWhenLocked: true)];
+    [
+        new("profile.lock", "Lock profile", AllowedWhenLocked: true),
+        new("profile.select", "Switch profile", AllowedWhenLocked: true),
+        new("profile.open", "Open folder", AllowedWhenLocked: true),
+        new("profile.back", "Back", AllowedWhenLocked: true),
+    ];
 
     protected override void OnInitialize()
     {
@@ -118,22 +125,83 @@ public sealed class ProfilePlugin : DeckPluginBase
 
 
     private void PublishLocked() =>
-        PublishIfChanged("profile", new { active = _active, exe = _exe, elevated = _elevated, locked = _locked });
+        PublishIfChanged("profile", new { active = _active, exe = _exe, elevated = _elevated, locked = _locked, canBack = _backStack.Count > 0 });
 
     public override Task<ActionResult> ExecuteAsync(string actionId, JsonElement? args, CancellationToken ct)
     {
-        if (actionId != "profile.lock") return Task.FromResult(ActionResult.Fail(ResultCodes.UnknownAction));
-        bool nowLocked;
-        lock (_gate)
+        switch (actionId)
         {
-            _locked = !_locked;
-            nowLocked = _locked;
+            case "profile.lock":
+            {
+                bool nowLocked;
+                lock (_gate)
+                {
+                    _locked = !_locked;
+                    nowLocked = _locked;
+                    if (!nowLocked) _backStack.Clear();
+                }
+                if (nowLocked)
+                    lock (_gate) PublishLocked();
+                else
+                    Recompute(); // unlocking jumps straight to whatever is in front now
+                return Task.FromResult(ActionResult.Success(new { locked = nowLocked }));
+            }
+            case "profile.select":
+            case "profile.open":
+            {
+                if (args is not { ValueKind: JsonValueKind.Object } a
+                    || !a.TryGetProperty("profile", out var prop) || prop.ValueKind != JsonValueKind.String
+                    || prop.GetString() is not { Length: > 0 } target)
+                    return Task.FromResult(ActionResult.Fail(ResultCodes.BadArgs));
+                lock (_gate)
+                {
+                    if (_deck.Current.Profiles.All(p => p.Id != target))
+                        return Task.FromResult(ActionResult.Fail(ResultCodes.Missing));
+                    if (_active != target)
+                    {
+                        if (_backStack.Count >= MaxBackStack)
+                        {
+                            var kept = _backStack.Take(MaxBackStack - 1).Reverse().ToArray();
+                            _backStack.Clear();
+                            foreach (var id in kept) _backStack.Push(id);
+                        }
+                        _backStack.Push(_active);
+                    }
+                    _active = target;
+                    _locked = true;
+                    PublishLocked();
+                }
+                return Task.FromResult(ActionResult.Success(new { active = target, locked = true }));
+            }
+            case "profile.back":
+            {
+                bool recompute;
+                lock (_gate)
+                {
+                    string? prev = null;
+                    while (_backStack.Count > 0)
+                    {
+                        var candidate = _backStack.Pop();
+                        if (_deck.Current.Profiles.Any(p => p.Id == candidate)) { prev = candidate; break; }
+                    }
+                    if (prev is not null)
+                    {
+                        _active = prev;
+                        recompute = false;
+                    }
+                    else
+                    {
+                        _locked = false;
+                        recompute = true;
+                    }
+                    if (!recompute) PublishLocked();
+                }
+                if (recompute) Recompute();
+                return Task.FromResult(ActionResult.Success());
+            }
+            default:
+                return Task.FromResult(ActionResult.Fail(ResultCodes.UnknownAction));
         }
-        if (nowLocked)
-            lock (_gate) PublishLocked();
-        else
-            Recompute(); // unlocking jumps straight to whatever is in front now
-        return Task.FromResult(ActionResult.Success(new { locked = nowLocked }));
     }
 
     public override void Dispose()

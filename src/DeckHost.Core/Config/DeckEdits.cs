@@ -36,13 +36,53 @@ public static class DeckEdits
     public static DeckTile? Tile(DeckConfig deck, string profileId, int slot) =>
         Profile(deck, profileId).Tiles.FirstOrDefault(t => t.Slot == slot);
 
-    public static DeckConfig SetTile(DeckConfig deck, string profileId, int slot, string label, string action)
+    public static DeckConfig SetTile(DeckConfig deck, string profileId, int slot, string label, string action,
+        string? icon = null, string? color = null, string? target = null)
     {
         CheckSlot(slot);
         var fitted = FitLabel(label);
         if (fitted.Length == 0) throw new ArgumentException("A tile needs a label.", nameof(label));
-        return MapTiles(deck, profileId, tiles => tiles.Where(t => t.Slot != slot).Append(new DeckTile(slot, fitted, action)));
+        return MapTiles(deck, profileId, tiles => tiles.Where(t => t.Slot != slot)
+            .Append(new DeckTile(slot, fitted, action, NullIfBlank(icon), NullIfBlank(color), NullIfBlank(target))));
     }
+
+    public static DeckConfig SetTileStyle(DeckConfig deck, string profileId, int slot, string? icon, string? color, string? target)
+    {
+        CheckSlot(slot);
+        return MapTiles(deck, profileId, tiles => tiles.Select(t =>
+            t.Slot == slot ? t with { Icon = NullIfBlank(icon), Color = NullIfBlank(color), Target = NullIfBlank(target) } : t));
+    }
+
+    /// <summary>Creates the editable "tools" profile with clean, non-duplicate defaults if it doesn't exist yet.</summary>
+    public static DeckConfig EnsureToolsProfile(DeckConfig deck, IReadOnlySet<string> knownActions)
+    {
+        if (deck.Profiles.Any(p => p.Id == "tools")) return deck;
+        (string Label, string Action)[] seed =
+        [
+            ("Focus", "pomodoro.toggle"),
+            ("Reset", "pomodoro.reset"),
+            ("Skip", "pomodoro.skip"),
+            ("Clear Clip", "clipboard.clear"),
+            ("Prev Desk", "desktop.prev"),
+            ("Next Desk", "desktop.next"),
+            ("New Desk", "desktop.new"),
+            ("Next Screen", "window.nextMonitor"),
+            ("Lock PC", "power.lock"),
+            ("Sleep", "power.sleep"),
+            ("Display Off", "power.displayOff"),
+            ("AI Usage", "ai.status"),
+        ];
+        var tiles = new List<DeckTile>();
+        var slot = 0;
+        foreach (var (label, action) in seed)
+        {
+            if (knownActions.Contains(action)) tiles.Add(new DeckTile(slot, label, action));
+            slot++;
+        }
+        return deck with { Profiles = [.. deck.Profiles, new DeckProfile("tools", "Tools", tiles)] };
+    }
+
+    private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     public static DeckConfig ClearTile(DeckConfig deck, string profileId, int slot)
     {
@@ -77,14 +117,20 @@ public static class DeckEdits
         return deck with { Profiles = deck.Profiles.Select(p => p.Id == profileId ? p with { Name = fitted } : p).ToList() };
     }
 
-    /// <summary>Removes a profile and the auto-switch rules that pointed at it. The default profile can't be removed.</summary>
+    /// <summary>Removes a profile and the auto-switch rules (and folder targets) that pointed at it. The default profile can't be removed.</summary>
     public static DeckConfig DeleteProfile(DeckConfig deck, string profileId)
     {
         Profile(deck, profileId);
         if (profileId == deck.DefaultProfile) throw new InvalidOperationException("The default profile can't be deleted. Make another profile the default first.");
         return deck with
         {
-            Profiles = deck.Profiles.Where(p => p.Id != profileId).ToList(),
+            Profiles = deck.Profiles
+                .Where(p => p.Id != profileId)
+                .Select(p => p with
+                {
+                    Tiles = p.Tiles.Select(t => t.Target == profileId ? t with { Target = null } : t).ToList(),
+                })
+                .ToList(),
             AppProfiles = (deck.AppProfiles ?? []).Where(m => m.Profile != profileId).ToList(),
         };
     }

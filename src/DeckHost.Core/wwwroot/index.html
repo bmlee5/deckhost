@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="graphite">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
@@ -24,21 +24,27 @@
         <div class="clock-col">
           <div class="clock-line"><span id="clock" class="clock">--:--</span><span id="clockSec" class="clock-sec"></span><span id="ampm" class="ampm"></span></div>
           <div id="date" class="date"></div>
+          <div id="worldClocks" class="world-clocks hidden"></div>
         </div>
-        <div id="wxBox" class="wx">
+        <button id="wxBox" class="wx tap" data-key="side:weather" type="button">
           <div class="wx-top"><span id="wxIcon" class="wx-icon"></span><span id="weather" class="wx-temp">--</span></div>
           <div id="wxDesc" class="wx-desc"></div>
           <div id="wxHiLo" class="wx-hilo"></div>
-        </div>
+          <span class="status"></span>
+        </button>
       </div>
     </section>
 
-    <section id="sysCard" class="card sys-card needs-unlock">
-      <div class="card-head"><span class="card-title">System</span><span class="status"></span><span class="card-hint">Task Manager &rsaquo;</span></div>
+    <section id="sysCard" class="card sys-card">
+      <div class="card-head"><span class="card-title">System</span><span class="status"></span><span class="card-hint">Details &rsaquo;</span></div>
       <div class="meter">
         <div class="meter-row"><span class="meter-name">CPU</span><span id="cpuVal" class="meter-val">--</span></div>
         <div class="bar"><div id="cpuBar" class="fill cpu"></div></div>
         <div id="cpuSpark" class="spark"></div>
+      </div>
+      <div id="gpuMeter" class="meter hidden">
+        <div class="meter-row"><span class="meter-name">GPU</span><span id="gpuVal" class="meter-val">--</span></div>
+        <div class="bar"><div id="gpuBar" class="fill gpu"></div></div>
       </div>
       <div class="meter">
         <div class="meter-row"><span class="meter-name">Memory</span><span id="ramVal" class="meter-val">--</span></div>
@@ -49,7 +55,7 @@
         <div class="bar"><div id="diskBar" class="fill disk"></div></div>
       </div>
       <div class="meter">
-        <div class="meter-row"><span class="meter-name">Network</span><span id="netVal" class="meter-val">--</span></div>
+        <div class="meter-row"><span class="meter-name">Net</span><span id="netVal" class="meter-val">--</span></div>
         <div id="netSpark" class="spark"></div>
       </div>
     </section>
@@ -69,16 +75,26 @@
         <button class="tab tap is-active" data-key="local:tab:deck" type="button">DECK</button>
         <button class="tab tap" data-key="local:tab:mixer" type="button">MIXER</button>
         <button class="tab tap" data-key="local:tab:tools" type="button">TOOLS</button>
+        <button class="tab tap" data-key="local:tab:ai" type="button">AI</button>
+        <button class="tab tap" data-key="local:tab:sys" type="button">SYS</button>
       </div>
       <span class="spacer"></span>
-      <button id="profileChip" class="chip tap" data-key="strip:profile" type="button">DEFAULT</button>
-      <button id="dimChip" class="chip tap" data-key="local:dim" type="button">NIGHT DIM</button>
+      <button id="backChip" class="chip icon-chip tap hidden" data-key="strip:back" type="button"></button>
+      <button id="pomoPill" class="chip pomo-pill tap hidden" data-key="strip:pomo" type="button"></button>
+      <button id="profileChip" class="chip tap" data-key="local:profileMenu" type="button">DEFAULT</button>
+      <button id="themeChip" class="chip icon-chip tap" data-key="local:theme" type="button" aria-label="Theme"></button>
+      <button id="dimChip" class="chip tap" data-key="local:dim" type="button">DIM</button>
+      <button id="reloadChip" class="chip icon-chip tap" data-key="local:reload" type="button" aria-label="Reload"></button>
     </nav>
+    <div id="profileMenu" class="profile-menu hidden"></div>
     <main class="panels">
       <section id="panel-deck" class="panel is-active"></section>
       <section id="panel-mixer" class="panel mixer"></section>
       <section id="panel-tools" class="panel grid"></section>
+      <section id="panel-ai" class="panel ai-panel"></section>
+      <section id="panel-sys" class="panel sys-panel"></section>
     </main>
+    <footer id="tickerBar" class="ticker-bar hidden"></footer>
   </div>
 </div>
 
@@ -90,6 +106,38 @@
     <button id="pairBtn" class="primary tap" data-key="local:pair" type="button">PAIR</button>
     <p id="pairMsg" class="msg"></p>
   </div>
+</div>
+
+<div id="deskClock" class="desk-clock hidden">
+  <div class="desk-top">
+    <span class="desk-badge">PC LOCKED</span>
+    <span id="deskHost" class="desk-host"></span>
+    <span class="spacer"></span>
+    <button id="deskDismiss" class="chip tap" data-key="local:deskDismiss" type="button">SHOW CONTROLS</button>
+  </div>
+  <div class="desk-center">
+    <div class="desk-time-line">
+      <span id="deskTime" class="desk-time">--:--</span>
+      <span id="deskSec" class="desk-sec"></span>
+      <span id="deskAmpm" class="desk-ampm"></span>
+    </div>
+    <div id="deskDate" class="desk-date"></div>
+    <div id="deskWorld" class="desk-world"></div>
+    <div id="deskWeather" class="desk-weather"></div>
+  </div>
+  <div class="desk-bottom">
+    <div class="desk-media">
+      <div id="deskMediaTitle" class="desk-media-title">Nothing playing</div>
+      <div id="deskMediaSub" class="desk-media-sub"></div>
+    </div>
+    <div id="deskControls" class="desk-controls"></div>
+  </div>
+</div>
+
+<div id="aiBanner" class="ai-banner hidden tap" data-key="local:aiBanner">
+  <span id="aiBannerDot" class="ai-dot"></span>
+  <span id="aiBannerText" class="ai-banner-text"></span>
+  <span class="ai-banner-hint">Tap</span>
 </div>
 
 <div id="veil" class="veil hidden">

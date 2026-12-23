@@ -287,7 +287,8 @@ public sealed class ProfilePluginTests : IDisposable
     [Fact]
     public void Profile_lock_is_allowed_while_the_pc_is_locked()
     {
-        Assert.True(Assert.Single(_plugin.Actions).AllowedWhenLocked);
+        Assert.All(_plugin.Actions, a => Assert.True(a.AllowedWhenLocked));
+        Assert.Contains(_plugin.Actions, a => a.Id == "profile.lock" && a.AllowedWhenLocked);
     }
 }
 

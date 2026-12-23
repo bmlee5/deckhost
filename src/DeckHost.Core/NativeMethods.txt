@@ -71,6 +71,7 @@ GlobalAlloc
 GlobalLock
 GlobalUnlock
 GlobalFree
+GlobalSize
 ShellLink
 IShellLinkW
 IPersistFile
@@ -78,3 +79,14 @@ SLGP_FLAGS
 ApplicationActivationManager
 IApplicationActivationManager
 ACTIVATEOPTIONS
+// v3: focus-or-launch window enumeration & switching
+EnumWindows
+IsWindowVisible
+GetWindowLong
+GetWindow
+ShowWindow
+SetForegroundWindow
+IsIconic
+BringWindowToTop
+AttachThreadInput
+GetPackageFamilyName

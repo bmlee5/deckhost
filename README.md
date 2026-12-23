@@ -2,13 +2,17 @@
 
 | Deck | Mixer | Tools |
 | :---: | :---: | :---: |
-| ![DeckHost Deck view — app launcher tiles, system stats, weather, and media controls](screenshots/Screenshot_20261222-193703_Chrome.jpg) | ![DeckHost Mixer view — microphone, master, and per-app volume controls](screenshots/Screenshot_20261222-193852_Chrome.jpg) | ![DeckHost Tools view — Pomodoro timer, media controls, power actions, and weather](screenshots/Screenshot_20261222-193902_Chrome.jpg) |
+| ![DeckHost Deck view — app launcher tiles, dashboard, weather, world clocks, media controls, and market ticker](screenshots/Screenshot_20261222-231827_Chrome.jpg) | ![DeckHost Mixer view — master, per-app volume controls, and microphone](screenshots/Screenshot_20261222-231836_Chrome.jpg) | ![DeckHost Tools view — editable tools profile with Pomodoro, virtual desktop switcher, and power controls](screenshots/Screenshot_20261222-231846_Chrome.jpg) |
+
+| AI | System |
+| :---: | :---: |
+| ![DeckHost AI view — live Claude and Gemini/Antigravity quota rings with reset timers and pace verdicts](screenshots/Screenshot_20261222-231855_Chrome.jpg) | ![DeckHost System view — Processor, Graphics with temp/watts, Memory/Swap/VRAM/drives, and Network with ping/loss](screenshots/Screenshot_20261222-231905_Chrome.jpg) |
 
 Turn a spare Android tablet into a USB-connected Stream Deck for your Windows PC.
 
 DeckHost is a Windows tray app. It serves a small web page to the tablet over USB, using `adb reverse`, so nothing goes over Wi-Fi. It never needs administrator rights. The full design is in [SPEC.md](SPEC.md).
 
-> **Status: v1 complete (milestone M4 of 4).** Host features: system stats, weather, app/folder/URL launchers, Pomodoro, Lock/Sleep/Display off, mic mute, a per-app volume mixer, media controls, per-app profiles, hotkeys and text snippets. The tablet app is served at `http://127.0.0.1:8787`. **Tray → Open debug page** still gives a test page with a button for every action and a live view of the state.
+> **Status: v1 complete + rev 3.2 upgrade.** Host features: system stats with a full-width **SYS** hardware monitor (`nvidia-smi` GPU temp/watts/VRAM, CPU GHz/threads, RAM/Swap/drives, ping/loss), a dedicated **AI** quota page (live Claude Code & Gemini/Antigravity limits with pace rings), world clocks, weather, app/folder/URL launchers (focus-or-launch + hold for new window), editable Tools tab, manual profile switching & folder sub-decks, custom tile icons/colors, Ambient Desk Clock, themes, Pomodoro (with live countdown pill), Auto Night Dim, Lock/Sleep/Display off, mic mute, per-app volume mixer, media controls, per-app profiles, hotkeys, text snippets, guarded window snapping & virtual desktop switcher, clipboard status & wipe, multi-action scene macros, Market Watchlist ticker, and auto-reload on reinstall. The tablet app is served at `http://127.0.0.1:8787`. **Tray → Open debug page** still gives a test page with a button for every action and a live view of the state.
 
 ## Requirements
 
@@ -48,11 +52,12 @@ Your data lives in `%LOCALAPPDATA%\DeckHost`:
 
 ### Layout editor
 
-**Tray → Edit deck layout...** shows the tablet's 4×3 grid for each profile.
+**Tray → Edit deck layout...** shows the tablet's 4×3 grid for each profile. Double-clicking the tray icon also opens it once a tablet is paired.
 
-- Click a tile, pick an action from the list on the right (search box, then Enter or double-click), and change its label if you like.
+- Click a tile, pick an action from the list on the right (search box, then Enter or double-click), and change its label, **Icon**, and **Color** if you like. For **Open folder** (`profile.open`) tiles, pick the **Target profile**.
 - Drag a tile onto another to swap them. **Clear tile** empties it.
-- **Add app...** adds a Start-menu app to the allowlist and puts it on the selected empty tile.
+- **Add new ▾** adds an App, Folder, URL, Hotkey, Snippet, or **Scene macro** straight to the allowlist and places it on the selected empty tile.
+- **Tools tab** creates an editable `Tools` profile pre-seeded with non-duplicate utilities (Pomodoro, Clipboard Clear, Virtual Desktops, Next Screen, Power, AI Usage).
 - The profile bar adds, copies, renames and deletes profiles, and picks the default.
 - The **Auto-switch rules** tab sets which app (or window title) switches the tablet to which profile.
 - **Save** checks everything first, then the tablet updates right away. The previous file is kept as `deck.backup.json`. Saving rewrites the file, so comments you typed into deck.json by hand are not kept.
@@ -133,17 +138,43 @@ Tray → **Pair a tablet...** opens pairing for 120 seconds and shows a 6-digit 
 
 The left column is a dashboard:
 
-- **Clock card**: the PC's name, a status dot and badge (LIVE, STALE, PC LOCKED, OFFLINE), the time with seconds, the date and the weather (high and low).
-- **System card**: CPU, memory and disk bars, plus live CPU and network graphs covering the last two minutes. Tap it to open Task Manager on the PC (not while the PC is locked). If Windows asks for permission, answer on the PC.
+- **Clock card**: the PC's name, a status dot and badge (LIVE, STALE, PC LOCKED, OFFLINE), the time with seconds, the date, optional world clocks (configurable in Settings), and the weather (high and low; tap it to refresh).
+- **System card**: CPU, GPU/VRAM (when available), full-width Memory and Disk bars, plus live CPU and network graphs covering the last two minutes. Tap it to open the full-width **SYS** tab.
 - **Media card**: what is playing and in which app, previous / play-pause / next, master volume (mute, -10%, +10%) and a mic mute button.
 
-If the screen is too short for all three cards (for example with Chrome's address bar showing), swipe the left column up and down. A swipe that starts on a button doesn't press it.
+On the right are the tabs, an optional back button (when inside a folder), an active Pomodoro countdown pill, the **profile switcher chip**, a **theme cycler** (Graphite, OLED, Warm, Terminal), **Night Dim** and a **Reload** button (the tablet also reloads automatically on reconnect whenever DeckHost serves updated web files):
 
-On the right are three tabs, the profile chip and **NIGHT DIM**:
+- **DECK**: the 12 tiles of the current profile from `deck.json`. The profile follows the app in front of the PC. Tap the profile chip to switch manually or pin/unpin auto-switching. **Tap** an app tile to focus its running window (cycling if already focused), or **hold ~450 ms** (`NEW WINDOW`) to launch a new instance.
+- **MIXER**: every app playing audio (with its icon) plus the microphone (moved to the bottom when no mic is attached), each with **-10%**, **+10%** and **MUTE**.
+- **TOOLS**: editable once you create a `Tools` profile in the Layout Editor; otherwise shows Pomodoro, Clear Clipboard, Virtual Desktops (`Prev Desk`, `Next Desk`, `New Desk`), Next Screen, Lock PC, Sleep, Display Off, and AI Usage.
+- **SYS**: full-width 2×2 hardware monitor with **Processor** (GHz, threads, live curve), **Graphics** (`nvidia-smi` temp, watts, VRAM, live curve), **Memory** (uptime, **Task Mgr ›** button, RAM/Swap/VRAM bars, fixed drives `C:`–`G:`), and **Network** (ping/loss, dual download/upload curve). Zero kernel drivers and zero admin rights.
+- **Ticker bar**: when enabled, shows your Market Watchlist quotes (up to 6 symbols, Yahoo Finance, 5-min cache) and a live local Claude Code token pill. Tap it to refresh.
+- **Ambient Desk Clock**: when the PC locks, the tablet shows a full-screen clock with world clocks, weather, and media controls; tap **SHOW CONTROLS** to return to Mixer/Tools while locked.
 
-- **DECK**: the 12 tiles of the current profile from `deck.json`. The profile follows the app in front of the PC. Tap the profile chip to lock it to the current profile (tap again to unlock). App tiles show the app's real icon, taken from the approved program file. Other tiles get a colored icon for what they do.
-- **MIXER**: the microphone and every app that is playing audio (with its icon), each with **-10%**, **+10%** and **MUTE**. Apps appear and disappear by themselves.
-- **TOOLS**: Pomodoro (Focus, Reset, Skip), Night Dim, media controls, Mic, Lock PC, Sleep (on PCs that support it), Display Off and a weather refresh.
+### AI Usage page (Claude & Gemini / Antigravity)
+
+The **AI** tab opens a full-width two-card dashboard with circular quota rings, elapsed-time pace markers, reset countdowns, and pace verdicts:
+
+- **Claude** (left card):
+  - Local session breakdown (`In` / `Out` / `Cached` tokens, model name) comes automatically from `%USERPROFILE%\.claude\projects\**\*.jsonl` (never prompt text).
+  - Live **5-hour session**, **Weekly**, and extra buckets (e.g. **Weekly · Fable**) come from Claude Code's documented `statusLine` hook via the bundled `Scripts\claude-statusline.mjs` bridge. Open **Tray → Settings... → AI Usage** and click **Copy Claude statusLine JSON**, then paste it into `~/.claude/settings.json`. It mirrors only safe rate-limit fields to `%LOCALAPPDATA%\DeckHost\claude-limits.json` and never breaks your terminal status line.
+- **Gemini / Antigravity** (right card):
+  - Live **5-hour** and **Weekly** limits for **Gemini** and **Claude/GPT** model groups come from the official `agy usage --json` CLI (polled every 3 minutes).
+  - Install once in PowerShell and sign in with `agy`:
+    ```powershell
+    irm https://antigravity.google/cli/install.ps1 | iex
+    ```
+- **Plan badges**: optional overrides (`Claude plan badge`, `Gemini plan badge`) can be set in **Tray → Settings... → AI Usage**.
+
+### Claude Code agent alerts (optional)
+
+DeckHost reads token counts locally from `%USERPROFILE%\.claude\projects\**\*.jsonl` (never prompt or response text). To show a live banner on the tablet when Claude finishes or needs input, configure a Claude Code `Stop` / `Notification` hook to write:
+
+```json
+{ "title": "Claude finished", "kind": "done" }
+```
+
+(or `"kind": "attention"`) to `%LOCALAPPDATA%\DeckHost\agent-alert.json`.
 
 An action fires when you lift your finger inside the tile. Slide off the tile to cancel. What the tile tells you:
 

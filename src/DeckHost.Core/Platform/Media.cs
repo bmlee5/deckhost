@@ -1,3 +1,4 @@
+using Windows.Foundation;
 using Windows.Media.Control;
 
 namespace DeckHost.Core.Platform;
@@ -16,6 +17,8 @@ public interface IMediaController : IDisposable
 /// <summary>Now playing + transport via Windows SMTC (SPEC §3.3). Works unpackaged on Windows 10 19041+.</summary>
 public sealed class SmtcMedia : IMediaController
 {
+    private readonly object _gate = new();
+    private TypedEventHandler<GlobalSystemMediaTransportControlsSessionManager, CurrentSessionChangedEventArgs>? _currentChanged;
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
     private GlobalSystemMediaTransportControlsSession? _session;
 
@@ -24,23 +27,27 @@ public sealed class SmtcMedia : IMediaController
     public static async Task<SmtcMedia> CreateAsync()
     {
         var media = new SmtcMedia { _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync() };
-        media._manager.CurrentSessionChanged += (_, _) => media.Rebind();
+        media._currentChanged = (_, _) => media.Rebind();
+        media._manager.CurrentSessionChanged += media._currentChanged;
         media.Rebind();
         return media;
     }
 
     private void Rebind()
     {
-        if (_session is not null)
+        lock (_gate)
         {
-            _session.MediaPropertiesChanged -= OnSessionChanged;
-            _session.PlaybackInfoChanged -= OnSessionChanged;
-        }
-        _session = _manager?.GetCurrentSession();
-        if (_session is not null)
-        {
-            _session.MediaPropertiesChanged += OnSessionChanged;
-            _session.PlaybackInfoChanged += OnSessionChanged;
+            if (_session is not null)
+            {
+                _session.MediaPropertiesChanged -= OnSessionChanged;
+                _session.PlaybackInfoChanged -= OnSessionChanged;
+            }
+            _session = _manager?.GetCurrentSession();
+            if (_session is not null)
+            {
+                _session.MediaPropertiesChanged += OnSessionChanged;
+                _session.PlaybackInfoChanged += OnSessionChanged;
+            }
         }
         Changed?.Invoke();
     }
@@ -49,7 +56,8 @@ public sealed class SmtcMedia : IMediaController
 
     public async Task<MediaState> ReadAsync()
     {
-        var s = _session;
+        GlobalSystemMediaTransportControlsSession? s;
+        lock (_gate) s = _session;
         if (s is null) return new MediaState(false, null, null, null, false, false, false);
         try
         {
@@ -70,9 +78,26 @@ public sealed class SmtcMedia : IMediaController
         }
     }
 
-    public async Task<bool> PlayPauseAsync() => _session is { } s && await s.TryTogglePlayPauseAsync();
-    public async Task<bool> NextAsync() => _session is { } s && await s.TrySkipNextAsync();
-    public async Task<bool> PreviousAsync() => _session is { } s && await s.TrySkipPreviousAsync();
+    public async Task<bool> PlayPauseAsync()
+    {
+        GlobalSystemMediaTransportControlsSession? s;
+        lock (_gate) s = _session;
+        return s is not null && await s.TryTogglePlayPauseAsync();
+    }
+
+    public async Task<bool> NextAsync()
+    {
+        GlobalSystemMediaTransportControlsSession? s;
+        lock (_gate) s = _session;
+        return s is not null && await s.TrySkipNextAsync();
+    }
+
+    public async Task<bool> PreviousAsync()
+    {
+        GlobalSystemMediaTransportControlsSession? s;
+        lock (_gate) s = _session;
+        return s is not null && await s.TrySkipPreviousAsync();
+    }
 
     /// <summary>"Spotify.exe" → "Spotify"; "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic" → "ZuneMusic".</summary>
     internal static string? AppName(string? aumid)
@@ -91,10 +116,19 @@ public sealed class SmtcMedia : IMediaController
 
     public void Dispose()
     {
-        if (_session is not null)
+        lock (_gate)
         {
-            _session.MediaPropertiesChanged -= OnSessionChanged;
-            _session.PlaybackInfoChanged -= OnSessionChanged;
+            if (_manager is not null && _currentChanged is not null)
+            {
+                _manager.CurrentSessionChanged -= _currentChanged;
+                _currentChanged = null;
+            }
+            if (_session is not null)
+            {
+                _session.MediaPropertiesChanged -= OnSessionChanged;
+                _session.PlaybackInfoChanged -= OnSessionChanged;
+                _session = null;
+            }
         }
     }
 }

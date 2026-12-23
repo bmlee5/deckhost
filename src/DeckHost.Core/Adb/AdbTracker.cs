@@ -74,6 +74,7 @@ public sealed class AdbTracker : IAsyncDisposable
     public AdbTracker(AdbTrackerOptions options) => _o = options;
 
     public AdbState State => Volatile.Read(ref _state);
+    public IReadOnlyList<AdbDevice> Devices => _devices;
     public event Action<AdbState>? StateChanged;
 
     public void Start()

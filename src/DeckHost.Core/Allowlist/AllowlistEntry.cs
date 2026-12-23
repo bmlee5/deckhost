@@ -1,6 +1,8 @@
 namespace DeckHost.Core.Allowlist;
 
-public enum AllowlistKind { App, Folder, Url, Hotkey, Snippet }
+public enum AllowlistKind { App, Folder, Url, Hotkey, Snippet, Macro }
+
+public sealed record MacroStep(string ActionId, int DelayMs = 0);
 
 public enum PinMode
 {
@@ -29,6 +31,8 @@ public sealed record AllowlistEntry
     public string? PinValue { get; init; }
     /// <summary>Snippet only: DPAPI ciphertext (base64). See <see cref="SnippetVault"/>.</summary>
     public string? Secret { get; init; }
+    /// <summary>Macro only: ordered list of allowlisted or built-in action IDs to run.</summary>
+    public IReadOnlyList<MacroStep>? Steps { get; init; }
     public DateTimeOffset ApprovedAt { get; init; }
 }
 

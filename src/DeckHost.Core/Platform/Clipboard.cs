@@ -5,10 +5,16 @@ using Windows.Win32.System.Memory;
 
 namespace DeckHost.Core.Platform;
 
+public sealed record ClipboardMeta(string Kind, int Chars);
+
 public interface IClipboard
 {
     /// <summary>Current Unicode text, or null if the clipboard holds no text.</summary>
     string? ReadText();
+    /// <summary>Metadata only (kind + char count); never exposes clipboard text.</summary>
+    ClipboardMeta GetMetadata() => new("empty", 0);
+    /// <summary>Clears all clipboard formats.</summary>
+    void Clear() { }
     /// <summary>
     /// Replace the clipboard with text that clipboard history, cloud sync and clipboard monitors are told to ignore.
     /// Returns the clipboard sequence number after the write.
@@ -25,11 +31,65 @@ public interface IClipboard
 public sealed unsafe class Win32Clipboard(Func<nint> ownerWindow) : IClipboard
 {
     private const uint CfUnicodeText = 13;
+    private const uint CfBitmap = 2;
+    private const uint CfDib = 8;
+    private const uint CfHdrop = 15;
     private static readonly uint ExcludeMonitor = Register("ExcludeClipboardContentFromMonitorProcessing");
     private static readonly uint CanIncludeInHistory = Register("CanIncludeInClipboardHistory");
     private static readonly uint CanUploadToCloud = Register("CanUploadToCloudClipboard");
 
     public uint SequenceNumber => PInvoke.GetClipboardSequenceNumber();
+
+    public ClipboardMeta GetMetadata()
+    {
+        try
+        {
+            Open();
+            try
+            {
+                if (PInvoke.IsClipboardFormatAvailable(CfUnicodeText))
+                {
+                    var handle = PInvoke.GetClipboardData(CfUnicodeText);
+                    if (!handle.IsNull)
+                    {
+                        var p = PInvoke.GlobalLock((HGLOBAL)handle.Value);
+                        if (p is not null)
+                        {
+                            try
+                            {
+                                var maxChars = (int)(PInvoke.GlobalSize((HGLOBAL)handle.Value) / sizeof(char));
+                                var chars = 0;
+                                var cp = (char*)p;
+                                while (chars < maxChars && cp[chars] != '\0') chars++;
+                                return new ClipboardMeta("text", chars);
+                            }
+                            finally { PInvoke.GlobalUnlock((HGLOBAL)handle.Value); }
+                        }
+                    }
+                    return new ClipboardMeta("text", 0);
+                }
+                if (PInvoke.IsClipboardFormatAvailable(CfBitmap) || PInvoke.IsClipboardFormatAvailable(CfDib))
+                    return new ClipboardMeta("image", 0);
+                if (PInvoke.IsClipboardFormatAvailable(CfHdrop))
+                    return new ClipboardMeta("files", 0);
+                return PInvoke.CountClipboardFormats() == 0
+                    ? new ClipboardMeta("empty", 0)
+                    : new ClipboardMeta("other", 0);
+            }
+            finally { PInvoke.CloseClipboard(); }
+        }
+        catch (InvalidOperationException)
+        {
+            return new ClipboardMeta("other", 0);
+        }
+    }
+
+    public void Clear()
+    {
+        Open();
+        try { PInvoke.EmptyClipboard(); }
+        finally { PInvoke.CloseClipboard(); }
+    }
 
     public string? ReadText()
     {

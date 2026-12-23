@@ -22,6 +22,7 @@ public sealed class PomodoroPlugin(Func<PomodoroSettings> settings) : DeckPlugin
     private string? _alertKind;
     private DateOnly _countDay;
     private ITimer? _timer;
+    private ITimer? _dayTimer;
 
     public override PluginManifest Manifest { get; } = new("pomodoro", "Pomodoro");
     public override IReadOnlyList<string> StateTopics { get; } = ["pomodoro"];
@@ -37,6 +38,25 @@ public sealed class PomodoroPlugin(Func<PomodoroSettings> settings) : DeckPlugin
         _countDay = Today();
         _remaining = Work;
         PublishState();
+        _dayTimer = Context.Time.CreateTimer(_ => CheckDayRoll(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+    }
+
+    public void RefreshSettings()
+    {
+        lock (_gate)
+        {
+            if (_phase == "idle") _remaining = Work;
+            PublishState();
+        }
+    }
+
+    private void CheckDayRoll()
+    {
+        lock (_gate)
+        {
+            if (Today() == _countDay) return;
+            PublishState();
+        }
     }
 
     private TimeSpan Work => TimeSpan.FromMinutes(Math.Clamp(settings().WorkMinutes, 1, 180));
@@ -150,5 +170,9 @@ public sealed class PomodoroPlugin(Func<PomodoroSettings> settings) : DeckPlugin
 
     private static TimeSpan Max0(TimeSpan t) => t < TimeSpan.Zero ? TimeSpan.Zero : t;
 
-    public override void Dispose() => _timer?.Dispose();
+    public override void Dispose()
+    {
+        _dayTimer?.Dispose();
+        _timer?.Dispose();
+    }
 }

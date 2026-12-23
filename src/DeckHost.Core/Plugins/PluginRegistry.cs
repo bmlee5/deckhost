@@ -56,7 +56,8 @@ public sealed class PluginRegistry : IDisposable
             "folder" => (2, "Folders"),
             "hotkey" => (3, "Hotkeys"),
             "snippet" => (4, "Text snippets"),
-            _ => (5, plugin),
+            "macro" => (5, "Scenes & Macros"),
+            _ => (6, plugin),
         };
         return _plugins
             .SelectMany(p => p.Actions.Where(a => Config.DeckEdits.UsableOnTile(a.Id)).Select(a => (a, g: GroupOf(a.Id, p.Manifest.Name))))

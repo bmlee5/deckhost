@@ -226,3 +226,31 @@ test('ack and result delivered synchronously inside send() are not lost', () => 
   h.advance(1000);
   assert.equal(h.kind('b'), 'pending');
 });
+
+test('computePace classifies plenty left, on pace, ahead of pace, and limit reached', () => {
+  const { computePace, formatDuration } = require('../../src/DeckHost.Core/wwwroot/core.js');
+  const winSec = 18000; // 5h
+  const nowMs = 1_700_000_000_000;
+  const resetsAt = nowMs + (winSec * 1000) / 2; // 50% elapsed
+
+  const good = computePace(20, resetsAt, winSec, nowMs);
+  assert.equal(good.statusKind, 'good');
+  assert.equal(good.statusText, 'Plenty left');
+  assert.equal(Math.round(good.elapsedPct), 50);
+
+  const onPace = computePace(48, resetsAt, winSec, nowMs);
+  assert.equal(onPace.statusKind, 'neutral');
+  assert.equal(onPace.statusText, 'On pace');
+
+  const hot = computePace(80, resetsAt, winSec, nowMs);
+  assert.equal(hot.statusKind, 'warn');
+  assert.match(hot.statusText, /^At this pace: full in /);
+
+  const full = computePace(100, resetsAt, winSec, nowMs);
+  assert.equal(full.statusKind, 'warn');
+  assert.equal(full.statusText, 'Limit reached');
+
+  assert.equal(formatDuration(45 * 60000), '45 min');
+  assert.equal(formatDuration((2 * 60 + 36) * 60000), '2 h 36 min');
+  assert.equal(formatDuration((3 * 24 + 4) * 3600000), '3 d 4 h');
+});

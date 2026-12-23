@@ -1,4 +1,5 @@
 using DeckHost.Core.Allowlist;
+using DeckHost.Core.Config;
 using DeckHost.Core.Platform;
 
 namespace DeckHost.Forms;
@@ -7,13 +8,17 @@ namespace DeckHost.Forms;
 internal sealed class AllowlistForm : Form
 {
     private readonly AllowlistStore _store;
+    private readonly DeckConfigService _deck;
+    private readonly Func<IReadOnlyList<ActionChoice>> _choices;
     private readonly ListView _list = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false };
 
-    public AllowlistForm(AllowlistStore store)
+    public AllowlistForm(AllowlistStore store, DeckConfigService deck, Func<IReadOnlyList<ActionChoice>> choices)
     {
         _store = store;
+        _deck = deck;
+        _choices = choices;
         Text = "DeckHost - Allowlist";
-        ClientSize = new Size(980, 380);
+        ClientSize = new Size(1020, 380);
         StartPosition = FormStartPosition.CenterScreen;
 
         _list.Columns.Add("Label", 110);
@@ -30,6 +35,8 @@ internal sealed class AllowlistForm : Form
             MakeButton("Add URL...", AddUrl),
             MakeButton("Add hotkey...", AddHotkey),
             MakeButton("Add snippet...", AddSnippet),
+            MakeButton("Add macro...", AddMacro),
+            MakeButton("Edit...", EditSelected),
             MakeButton("Verify", VerifySelected),
             MakeButton("Re-approve", ReapproveSelected),
             MakeButton("Remove", RemoveSelected),
@@ -58,7 +65,9 @@ internal sealed class AllowlistForm : Form
         _list.Items.Clear();
         foreach (var e in _store.List())
         {
-            var pin = e.Kind is AllowlistKind.Hotkey or AllowlistKind.Snippet ? (e.Kind == AllowlistKind.Snippet ? "encrypted" : "") : e.Pin switch
+            var pin = e.Kind is AllowlistKind.Hotkey or AllowlistKind.Snippet or AllowlistKind.Macro
+                ? (e.Kind == AllowlistKind.Snippet ? "encrypted" : e.Kind == AllowlistKind.Macro ? "scene" : "")
+                : e.Pin switch
             {
                 PinMode.None => "trusted location",
                 PinMode.Authenticode => "signer: " + SignerName(e.PinValue),
@@ -124,6 +133,13 @@ internal sealed class AllowlistForm : Form
         Try(() => _store.AddSnippet(form.LabelText, form.SnippetText));
     }
 
+    private void AddMacro()
+    {
+        using var form = new MacroForm(_choices());
+        if (form.ShowDialog(this) != DialogResult.OK) return;
+        Try(() => _store.AddMacro(form.LabelText, form.Steps));
+    }
+
     private void VerifySelected()
     {
         if (Selected() is not { } entry) return;
@@ -139,9 +155,9 @@ internal sealed class AllowlistForm : Form
     private void ReapproveSelected()
     {
         if (Selected() is not { } entry) return;
-        if (entry.Kind is AllowlistKind.Hotkey or AllowlistKind.Snippet)
+        if (entry.Kind is AllowlistKind.Hotkey or AllowlistKind.Snippet or AllowlistKind.Macro)
         {
-            MessageBox.Show(this, "Hotkeys and snippets have nothing to re-approve. Remove and add again to change one.", "Re-approve");
+            MessageBox.Show(this, "Hotkeys, snippets and macros have nothing to re-approve. Use Edit... to change one.", "Re-approve");
             return;
         }
         if (MessageBox.Show(this, $"Re-approve \"{entry.Label}\" as it is on disk now?\n\n{entry.Target}",
@@ -149,9 +165,77 @@ internal sealed class AllowlistForm : Form
         Try(() => _store.Reapprove(entry.Id));
     }
 
+    private void EditSelected()
+    {
+        if (Selected() is not { } entry) return;
+        switch (entry.Kind)
+        {
+            case AllowlistKind.App:
+            case AllowlistKind.Folder:
+            {
+                var label = Prompt.Ask(this, "Tile label (max 12 characters):", entry.Label);
+                if (label is null) return;
+                Try(() => _store.UpdateLabel(entry.Id, label));
+                break;
+            }
+            case AllowlistKind.Url:
+            {
+                var url = Prompt.Ask(this, "URL (http:// or https:// only):", entry.Target);
+                if (url is null) return;
+                var label = Prompt.Ask(this, "Tile label (max 12 characters):", entry.Label);
+                if (label is null) return;
+                Try(() => _store.UpdateUrl(entry.Id, label, url));
+                break;
+            }
+            case AllowlistKind.Hotkey:
+            {
+                using var form = new HotkeyForm(entry.Label, entry.Target);
+                if (form.ShowDialog(this) != DialogResult.OK || form.Chord is null) return;
+                Try(() => _store.UpdateHotkey(entry.Id, form.LabelText, form.Chord.ToString()));
+                break;
+            }
+            case AllowlistKind.Snippet:
+            {
+                using var form = new SnippetForm(entry.Label, _store.RevealSnippet(entry.Id));
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+                Try(() => _store.UpdateSnippet(entry.Id, form.LabelText, form.SnippetText));
+                break;
+            }
+            case AllowlistKind.Macro:
+            {
+                using var form = new MacroForm(_choices(), entry.Label, entry.Steps);
+                if (form.ShowDialog(this) != DialogResult.OK) return;
+                Try(() => _store.UpdateMacro(entry.Id, form.LabelText, form.Steps));
+                break;
+            }
+        }
+    }
+
     private void RemoveSelected()
     {
         if (Selected() is not { } entry) return;
+        var refs = _deck.Current.Profiles
+            .SelectMany(p => p.Tiles.Where(t => t.Action == entry.Id).Select(t => (p.Id, t.Slot)))
+            .ToList();
+        if (refs.Count > 0)
+        {
+            var answer = MessageBox.Show(this,
+                $"\"{entry.Label}\" is used on {refs.Count} tile(s) in deck.json.\n\nRemove it and clear those tiles?",
+                "Remove", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (answer != DialogResult.Yes) return;
+            var cleaned = _deck.Current;
+            foreach (var (profileId, slot) in refs)
+                cleaned = DeckEdits.ClearTile(cleaned, profileId, slot);
+            var save = _deck.Save(cleaned);
+            if (!save.Ok)
+            {
+                MessageBox.Show(this, "Could not update deck.json:\n\n" + string.Join("\n", save.Errors),
+                    "Remove", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            _store.Remove(entry.Id);
+            return;
+        }
         if (MessageBox.Show(this, $"Remove \"{entry.Label}\" from the allowlist?", "Remove",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
             _store.Remove(entry.Id);

@@ -51,7 +51,10 @@
       "properties": {
         "slot": { "type": "integer", "minimum": 0, "maximum": 11 },
         "label": { "type": "string", "minLength": 1, "maxLength": 12 },
-        "action": { "$ref": "#/$defs/actionId" }
+        "action": { "$ref": "#/$defs/actionId" },
+        "icon": { "type": "string", "pattern": "^[a-zA-Z]{2,20}$" },
+        "color": { "type": "string", "pattern": "^[a-z]{3,12}$" },
+        "target": { "$ref": "#/$defs/id" }
       }
     },
     "appProfile": {

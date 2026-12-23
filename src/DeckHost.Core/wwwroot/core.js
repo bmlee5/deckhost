@@ -246,9 +246,87 @@
     return again;
   };
 
+  function formatDuration(ms) {
+    const totalMin = Math.max(0, Math.round(ms / 60000));
+    if (totalMin < 60) return totalMin + ' min';
+    const totalHours = Math.floor(totalMin / 60);
+    const remMin = totalMin % 60;
+    if (totalHours < 24) return remMin > 0 ? totalHours + ' h ' + remMin + ' min' : totalHours + ' h';
+    const days = Math.floor(totalHours / 24);
+    const remH = totalHours % 24;
+    return remH > 0 ? days + ' d ' + remH + ' h' : days + ' d';
+  }
+
+  function formatReset(resetsAtMs, tzOffsetMin, nowMs) {
+    if (!resetsAtMs || resetsAtMs <= 0) return '';
+    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const off = typeof tzOffsetMin === 'number' ? tzOffsetMin : 0;
+    const d = new Date(resetsAtMs + off * 60000);
+    const hh = (d.getUTCHours() < 10 ? '0' : '') + d.getUTCHours();
+    const mm = (d.getUTCMinutes() < 10 ? '0' : '') + d.getUTCMinutes();
+    const stamp = days[d.getUTCDay()] + ' ' + hh + ':' + mm;
+    const leftMs = resetsAtMs - nowMs;
+    if (leftMs <= 0) return stamp + ' \u00B7 resetting';
+    return stamp + ' \u00B7 in ' + formatDuration(leftMs);
+  }
+
+  function formatAgo(updatedAtMs, nowMs) {
+    if (!updatedAtMs || updatedAtMs <= 0) return '';
+    const sec = Math.max(0, Math.floor((nowMs - updatedAtMs) / 1000));
+    if (sec < 60) return 'just now';
+    const min = Math.floor(sec / 60);
+    if (min < 60) return min + ' min ago';
+    const hr = Math.floor(min / 60);
+    return hr + ' h ago';
+  }
+
+  /**
+   * Computes elapsed fraction of a rolling quota window and a pace verdict.
+   * Returns { elapsedPct: number|null, remainingMs: number, statusKind: 'good'|'neutral'|'warn', statusText: string }.
+   */
+  function computePace(usedPct, resetsAtMs, windowSec, nowMs) {
+    const used = Math.max(0, Math.min(100, Number(usedPct) || 0));
+    const winMs = (Number(windowSec) || 0) * 1000;
+    if (!resetsAtMs || resetsAtMs <= 0 || winMs <= 0) {
+      return {
+        elapsedPct: null,
+        remainingMs: 0,
+        statusKind: used >= 90 ? 'warn' : used <= 40 ? 'good' : 'neutral',
+        statusText: used >= 100 ? 'Limit reached' : (Math.round(100 - used) + '% remaining')
+      };
+    }
+    const remainingMs = Math.max(0, resetsAtMs - nowMs);
+    const elapsedMs = Math.max(0, Math.min(winMs, winMs - remainingMs));
+    const elapsedPct = Math.max(0, Math.min(100, (elapsedMs / winMs) * 100));
+
+    if (used >= 100) {
+      return { elapsedPct: elapsedPct, remainingMs: remainingMs, statusKind: 'warn', statusText: 'Limit reached' };
+    }
+    if (elapsedPct < 3 || used <= 1) {
+      return { elapsedPct: elapsedPct, remainingMs: remainingMs, statusKind: 'good', statusText: 'Plenty left' };
+    }
+    const projectedFullMs = ((100 - used) / used) * elapsedMs;
+    if (projectedFullMs < remainingMs * 0.9) {
+      return {
+        elapsedPct: elapsedPct,
+        remainingMs: remainingMs,
+        statusKind: 'warn',
+        statusText: 'At this pace: full in ' + formatDuration(projectedFullMs)
+      };
+    }
+    if (used <= elapsedPct * 0.85) {
+      return { elapsedPct: elapsedPct, remainingMs: remainingMs, statusKind: 'good', statusText: 'Plenty left' };
+    }
+    return { elapsedPct: elapsedPct, remainingMs: remainingMs, statusKind: 'neutral', statusText: 'On pace' };
+  }
+
   return {
     ActionTracker: ActionTracker,
     compactCode: compactCode,
+    computePace: computePace,
+    formatDuration: formatDuration,
+    formatReset: formatReset,
+    formatAgo: formatAgo,
     ACK_TIMEOUT_MS: ACK_TIMEOUT_MS,
     RESULT_TIMEOUT_MS: RESULT_TIMEOUT_MS,
     FLASH_MS: FLASH_MS,
