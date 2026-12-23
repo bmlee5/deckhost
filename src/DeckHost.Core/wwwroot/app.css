@@ -385,6 +385,15 @@ button { font: inherit; color: inherit; }
 .tk-ai .ai-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
 .tk-ai.is-active .ai-dot { background: var(--green); box-shadow: 0 0 7px var(--green); }
 .tk-ai.is-active { color: var(--fg); }
+.ticker-bar.is-pressed { background: var(--pressed); border-color: #8fb0ff; }
+.ticker-bar.st-pending { border-color: var(--cyan); }
+.ticker-bar.st-pending .tk-quote { opacity: 0.5; }
+.ticker-bar.st-ok { border-color: var(--green); box-shadow: 0 0 14px rgba(76, 217, 100, 0.45); transition: box-shadow 0.35s ease, border-color 0.35s ease; }
+.ticker-bar.st-checkPc, .ticker-bar.st-flash { border-color: var(--amber); background: rgba(110, 72, 0, 0.45); }
+.ticker-bar.st-notSent { border-color: var(--red); background: rgba(120, 16, 12, 0.45); }
+.ticker-bar .status:not(:empty) { flex: 0 0 auto; font-size: 10px; font-weight: 800; letter-spacing: 0.04em; }
+.ticker-bar.st-checkPc .status, .ticker-bar.st-flash .status { color: var(--amber); }
+.ticker-bar.st-notSent .status { color: var(--red); }
 
 /* ---------- tiles ---------- */
 .tile {
@@ -734,7 +743,7 @@ body.is-locked .needs-unlock { opacity: 0.38; }
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  gap: 10px 8px;
+  gap: 12px 10px;
   align-items: center;
   justify-items: center;
   align-content: center;
@@ -742,7 +751,7 @@ body.is-locked .needs-unlock { opacity: 0.38; }
 .ai-rings.cols-1 { grid-template-columns: 1fr; }
 .ai-rings.cols-2 { grid-template-columns: repeat(2, 1fr); }
 .ai-rings.cols-3 { grid-template-columns: repeat(3, 1fr); }
-.ai-rings.is-compact { gap: 6px 10px; }
+.ai-rings.is-compact { gap: 8px 12px; }
 
 .ai-ring-item {
   display: flex;
@@ -753,9 +762,9 @@ body.is-locked .needs-unlock { opacity: 0.38; }
   min-width: 0;
   width: 100%;
 }
-.ai-ring-wrap { position: relative; width: 118px; height: 118px; flex: 0 0 auto; }
-.ai-rings.cols-3 .ai-ring-wrap { width: 108px; height: 108px; }
-.ai-rings.is-compact .ai-ring-wrap { width: 88px; height: 88px; }
+.ai-ring-wrap { position: relative; width: 164px; height: 164px; flex: 0 0 auto; }
+.ai-rings.cols-3 .ai-ring-wrap { width: 128px; height: 128px; }
+.ai-rings.is-compact .ai-ring-wrap { width: 124px; height: 124px; }
 .ai-ring-svg { width: 100%; height: 100%; display: block; }
 .ai-track { fill: none; stroke: rgba(255, 255, 255, 0.12); stroke-width: 11; }
 .ai-arc { fill: none; stroke-width: 11; stroke-linecap: round; stroke: #e8835c; }
@@ -769,18 +778,19 @@ body.is-locked .needs-unlock { opacity: 0.38; }
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 26px;
+  font-size: 36px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
-.ai-rings.cols-3 .ai-pct { font-size: 23px; }
-.ai-rings.is-compact .ai-pct { font-size: 20px; }
-.ai-pct-sym { font-size: 13px; font-weight: 700; color: var(--muted); margin-left: 1px; margin-top: 6px; }
-.ai-ring-label { font-size: 12.5px; font-weight: 800; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.ai-rings.is-compact .ai-ring-label { font-size: 11.5px; margin-top: 2px; }
-.ai-ring-left { font-size: 11.5px; font-weight: 700; color: var(--green); font-variant-numeric: tabular-nums; }
-.ai-ring-reset { font-size: 10.5px; color: var(--muted); line-height: 1.25; font-variant-numeric: tabular-nums; }
-.ai-ring-pace { font-size: 11px; font-weight: 700; line-height: 1.25; }
+.ai-rings.cols-3 .ai-pct { font-size: 28px; }
+.ai-rings.is-compact .ai-pct { font-size: 28px; }
+.ai-pct-sym { font-size: 16px; font-weight: 700; color: var(--muted); margin-left: 1px; margin-top: 8px; }
+.ai-rings.cols-3 .ai-pct-sym, .ai-rings.is-compact .ai-pct-sym { font-size: 14px; margin-top: 6px; }
+.ai-ring-label { font-size: 13.5px; font-weight: 800; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ai-rings.is-compact .ai-ring-label { font-size: 12.5px; margin-top: 2px; }
+.ai-ring-left { font-size: 12px; font-weight: 700; color: var(--green); font-variant-numeric: tabular-nums; }
+.ai-ring-reset { font-size: 11px; color: var(--muted); line-height: 1.25; font-variant-numeric: tabular-nums; }
+.ai-ring-pace { font-size: 11.5px; font-weight: 700; line-height: 1.25; }
 .ai-ring-pace.is-good { color: var(--green); }
 .ai-ring-pace.is-neutral { color: var(--muted); }
 .ai-ring-pace.is-warn { color: var(--red); }
@@ -831,11 +841,19 @@ body.is-locked .needs-unlock { opacity: 0.38; }
 @media (max-height: 550px) {
   .ai-card { padding: 12px 14px 10px; }
   .ai-head { margin-bottom: 6px; }
-  .ai-ring-wrap { width: 102px; height: 102px; }
-  .ai-rings.cols-3 .ai-ring-wrap { width: 94px; height: 94px; }
-  .ai-rings.is-compact .ai-ring-wrap { width: 76px; height: 76px; }
-  .ai-pct { font-size: 22px; }
-  .ai-rings.is-compact .ai-pct { font-size: 18px; }
+  .ai-rings.is-compact { gap: 6px 10px; }
+  .ai-ring-wrap { width: 146px; height: 146px; }
+  .ai-rings.cols-3 .ai-ring-wrap { width: 116px; height: 116px; }
+  .ai-rings.is-compact .ai-ring-wrap { width: 106px; height: 106px; }
+  .ai-pct { font-size: 32px; }
+  .ai-rings.cols-3 .ai-pct { font-size: 26px; }
+  .ai-rings.is-compact .ai-pct { font-size: 25px; }
+  .ai-pct-sym { font-size: 14px; margin-top: 7px; }
+  .ai-rings.is-compact .ai-pct-sym { font-size: 13px; margin-top: 5px; }
+  .ai-rings.is-compact .ai-ring-label { font-size: 12px; }
+  .ai-ring-left { font-size: 11.5px; }
+  .ai-ring-reset { font-size: 10.5px; }
+  .ai-ring-pace { font-size: 11px; }
   .ai-foot { margin-top: 6px; padding-top: 6px; }
 }
 

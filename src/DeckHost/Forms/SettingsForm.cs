@@ -166,7 +166,7 @@ internal sealed class SettingsForm : Form
             new Label { Left = 12, Top = 64, Width = 460, Height = 30, Text = "agy.exe path for Gemini/Antigravity limits (empty = auto):\nDetected: " + (detectedAgy ?? "not found") },
             _agyPath,
             browse,
-            new Label { Left = 12, Top = 132, Width = 460, Height = 32, ForeColor = SystemColors.GrayText, Text = "Claude Code sends live 5-hour & weekly quota % through its statusLine hook. Click below to copy the snippet for ~/.claude/settings.json." },
+            new Label { Left = 12, Top = 132, Width = 460, Height = 32, ForeColor = SystemColors.GrayText, Text = "DeckHost reads Claude OAuth usage automatically (including VS Code & Fable limits) when signed into Claude Code. statusLine is optional for instant CLI updates." },
             copyBtn,
         ]);
         return page;

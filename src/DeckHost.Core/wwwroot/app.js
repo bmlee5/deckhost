@@ -988,6 +988,7 @@
     if (!showMarket && !showAi) return;
 
     bar.textContent = '';
+    bar.appendChild(span('status', tracker.view('side:ticker').label || ''));
     if (showMarket) {
       const qs = mk.quotes || [];
       for (let i = 0; i < qs.length; i++) {

@@ -92,7 +92,8 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
             alertFilePath: Path.Combine(_paths.Root, "agent-alert.json"),
             claudeLimitsFile: Path.Combine(_paths.Root, "claude-limits.json"),
             settings: () => _settings.Current.Ai,
-            agy: new AgyCliRunner(() => _settings.Current.Ai.AgyPathOverride));
+            agy: new AgyCliRunner(() => _settings.Current.Ai.AgyPathOverride),
+            claudeOAuth: new ClaudeOAuthUsageClient(Http));
         _pomodoro = new PomodoroPlugin(() => _settings.Current.Pomodoro);
         _power = new PowerPlugin(new WindowsPowerApi(() => _hiddenWindow.Handle));
         var clipboard = new Win32Clipboard(() => _hiddenWindow.Handle);

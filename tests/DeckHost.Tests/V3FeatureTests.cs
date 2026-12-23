@@ -437,6 +437,174 @@ public sealed class V3FeatureTests : IDisposable
         public Task<string?> RunUsageJsonAsync(CancellationToken ct) => Task.FromResult(Output);
     }
 
+    private sealed class FakeClaudeOAuth : IClaudeOAuthUsageClient
+    {
+        public bool Available { get; set; } = true;
+        public int Calls { get; private set; }
+        public Func<DateTimeOffset, ClaudeOAuthFetchResult> Respond { get; set; } = _ => new(ClaudeOAuthOutcome.Unavailable);
+        public bool IsAvailable => Available;
+        public Task<ClaudeOAuthFetchResult> FetchUsageJsonAsync(DateTimeOffset now, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(Respond(now));
+        }
+    }
+
+    [Fact]
+    public void Claude_oauth_parser_handles_limits_array_fallback_and_plan_names()
+    {
+        Assert.Equal("Max 5x", ClaudeOAuthUsageClient.FormatClaudePlan("default_claude_max_5x", "max"));
+        Assert.Equal("Max 20x", ClaudeOAuthUsageClient.FormatClaudePlan("default_claude_max_20x", "max"));
+        Assert.Equal("Max", ClaudeOAuthUsageClient.FormatClaudePlan(null, "max"));
+        Assert.Equal("Pro", ClaudeOAuthUsageClient.FormatClaudePlan(null, "pro"));
+
+        const string limitsJson = """
+            {
+              "five_hour": { "utilization": 2.0, "utilization_precise": 1.8, "resets_at": "2026-12-23T21:10:00+00:00" },
+              "seven_day": { "utilization": 0.0, "utilization_precise": 0.0, "resets_at": "2026-12-30T11:00:00+00:00" },
+              "limits": [
+                { "kind": "session", "group": "session", "percent": 2, "percent_precise": 1.8, "resets_at": "2026-12-23T21:10:00+00:00" },
+                { "kind": "weekly_all", "group": "weekly", "percent": 11, "percent_precise": 11.2, "resets_at": "2026-12-30T11:00:00+00:00" },
+                { "kind": "weekly_scoped", "group": "weekly", "percent": 24, "percent_precise": 24.4, "resets_at": "2026-12-30T11:00:00+00:00", "scope": { "model": { "display_name": "Fable" }, "surface": null }, "scope_key": "fable" }
+              ]
+            }
+            """;
+
+        var parsed = AiUsagePlugin.ParseClaudeOAuthUsageJson(limitsJson, "Max 5x", 1_798_045_000_000);
+        Assert.NotNull(parsed);
+        Assert.Equal("Max 5x", parsed!.Plan);
+        Assert.Equal(3, parsed.Buckets.Count);
+        Assert.Equal("5-hour session", parsed.Buckets[0].Label);
+        Assert.Equal(1.8, parsed.Buckets[0].UsedPct);
+        Assert.Equal("Weekly", parsed.Buckets[1].Label);
+        Assert.Equal(11.2, parsed.Buckets[1].UsedPct);
+        Assert.Equal("seven_day_fable", parsed.Buckets[2].Id);
+        Assert.Equal("Weekly \u00B7 Fable", parsed.Buckets[2].Label);
+        Assert.Equal(24.4, parsed.Buckets[2].UsedPct);
+        Assert.Equal(DateTimeOffset.Parse("2026-12-30T11:00:00+00:00").ToUnixTimeMilliseconds(), parsed.Buckets[2].ResetsAtMs);
+
+        // Fallback when limits array is absent; ignores breakdown/oauth_apps/nulls.
+        const string fallbackJson = """
+            {
+              "five_hour": { "utilization_precise": 14.3, "resets_at": "2026-12-23T21:10:00+00:00" },
+              "seven_day": { "utilization": 7.0, "resets_at": "2026-12-30T11:00:00+00:00" },
+              "seven_day_fable": { "utilization": 33.5, "resets_at": "2026-12-30T11:00:00+00:00" },
+              "seven_day_opus": null,
+              "seven_day_oauth_apps": { "utilization": 99.0 },
+              "seven_day_breakdown": { "opus": 7.0 }
+            }
+            """;
+
+        var fb = AiUsagePlugin.ParseClaudeOAuthUsageJson(fallbackJson, "Max", 1_798_045_000_000);
+        Assert.NotNull(fb);
+        Assert.Equal(3, fb!.Buckets.Count);
+        Assert.Equal(14.3, fb.Buckets[0].UsedPct);
+        Assert.Equal("Weekly \u00B7 Fable", fb.Buckets[2].Label);
+        Assert.Equal(33.5, fb.Buckets[2].UsedPct);
+    }
+
+    [Fact]
+    public async Task Claude_oauth_merges_statusline_triggers_on_vscode_jsonl_and_backs_off_on_429()
+    {
+        var projDir = Path.Combine(_dir, "projects", "vscode");
+        Directory.CreateDirectory(projDir);
+        var limitsFile = Path.Combine(_dir, "claude-limits.json");
+        var now = new DateTimeOffset(2026, 12, 23, 17, 0, 0, TimeSpan.Zero);
+        var time = new FakeTimeProvider(now);
+
+        var oauthJson = """
+            {
+              "limits": [
+                { "kind": "session", "group": "session", "percent_precise": 2.0, "resets_at": "2026-12-23T21:10:00+00:00" },
+                { "kind": "weekly_all", "group": "weekly", "percent_precise": 10.0, "resets_at": "2026-12-30T11:00:00+00:00" },
+                { "kind": "weekly_scoped", "group": "weekly", "percent_precise": 18.0, "resets_at": "2026-12-30T11:00:00+00:00", "scope": { "model": { "display_name": "Fable" } }, "scope_key": "fable" }
+              ]
+            }
+            """;
+
+        var oauth = new FakeClaudeOAuth
+        {
+            Respond = _ => new(ClaudeOAuthOutcome.Ok, Body: oauthJson, Plan: "Max 5x")
+        };
+
+        var plugin = new AiUsagePlugin(
+            Path.Combine(_dir, "projects"),
+            Path.Combine(_dir, "alert.json"),
+            interval: TimeSpan.FromHours(1),
+            claudeLimitsFile: limitsFile,
+            claudeOAuth: oauth);
+        using var h = new PluginHarness(plugin, time);
+
+        await Eventually.TrueAsync(() => oauth.Calls == 1);
+        var claude = h.State("ai").GetProperty("claude");
+        Assert.Equal("Max 5x", claude.GetProperty("plan").GetString());
+        Assert.Equal(3, claude.GetProperty("buckets").GetArrayLength());
+
+        // Newer statusLine updates 5h/7d while preserving Weekly · Fable from OAuth.
+        var newerMs = now.AddSeconds(10).ToUnixTimeMilliseconds();
+        File.WriteAllText(limitsFile, $$"""
+            {
+              "updatedAt": {{newerMs}},
+              "model": "Opus 5.6",
+              "rate_limits": {
+                "five_hour": { "used_percentage": 9, "resets_at": {{now.AddHours(3).ToUnixTimeSeconds()}} },
+                "seven_day": { "used_percentage": 12, "resets_at": {{now.AddDays(5).ToUnixTimeSeconds()}} }
+              }
+            }
+            """);
+        File.SetLastWriteTimeUtc(limitsFile, now.UtcDateTime.AddSeconds(10));
+        plugin.Scan();
+
+        var buckets = h.State("ai").GetProperty("claude").GetProperty("buckets");
+        Assert.Equal(3, buckets.GetArrayLength());
+        Assert.Equal(9, buckets[0].GetProperty("usedPct").GetDouble());
+        Assert.Equal(12, buckets[1].GetProperty("usedPct").GetDouble());
+        Assert.Equal("Weekly \u00B7 Fable", buckets[2].GetProperty("label").GetString());
+        Assert.Equal(18, buckets[2].GetProperty("usedPct").GetDouble());
+
+        // New VS Code jsonl entry inside 45s activity gap does NOT call OAuth yet.
+        var jsonl = Path.Combine(projDir, "vs.jsonl");
+        var line1 = JsonSerializer.Serialize(new
+        {
+            type = "assistant",
+            timestamp = now.AddSeconds(20).ToString("O"),
+            message = new { id = "vs1", model = "claude-opus-5-6", usage = new { input_tokens = 10, cache_read_input_tokens = 0, cache_creation_input_tokens = 0, output_tokens = 20 } }
+        });
+        File.WriteAllText(jsonl, line1 + "\n");
+        File.SetLastWriteTimeUtc(jsonl, now.UtcDateTime.AddSeconds(20));
+        time.Advance(TimeSpan.FromSeconds(20));
+        plugin.Scan();
+        await Task.Delay(50);
+        Assert.Equal(1, oauth.Calls);
+
+        // Past 45s activity gap, another new jsonl entry triggers OAuth refresh.
+        var line2 = JsonSerializer.Serialize(new
+        {
+            type = "assistant",
+            timestamp = now.AddSeconds(60).ToString("O"),
+            message = new { id = "vs2", model = "claude-opus-5-6", usage = new { input_tokens = 10, cache_read_input_tokens = 0, cache_creation_input_tokens = 0, output_tokens = 25 } }
+        });
+        File.WriteAllText(jsonl, line1 + "\n" + line2 + "\n");
+        File.SetLastWriteTimeUtc(jsonl, now.UtcDateTime.AddSeconds(60));
+        oauth.Respond = _ => new(ClaudeOAuthOutcome.RateLimited, RetryAfter: TimeSpan.FromMinutes(6));
+        time.Advance(TimeSpan.FromSeconds(40));
+        plugin.Scan();
+        await Eventually.TrueAsync(() => oauth.Calls == 2);
+        await Task.Delay(50);
+
+        // Existing buckets remain intact after 429, and force refresh respects backoff.
+        Assert.Equal(3, h.State("ai").GetProperty("claude").GetProperty("buckets").GetArrayLength());
+        time.Advance(TimeSpan.FromMinutes(2));
+        await plugin.PollClaudeOAuthAsync(force: true);
+        Assert.Equal(2, oauth.Calls);
+
+        // Once backoff expires, polling resumes.
+        time.Advance(TimeSpan.FromMinutes(5));
+        oauth.Respond = _ => new(ClaudeOAuthOutcome.Ok, Body: oauthJson, Plan: "Max 5x");
+        await plugin.PollClaudeOAuthAsync(force: false);
+        Assert.Equal(3, oauth.Calls);
+    }
+
     [Fact]
     public async Task Market_plugin_parses_quotes_and_falls_back_to_stale()
     {
@@ -466,6 +634,86 @@ public sealed class V3FeatureTests : IDisposable
         mk = h.State("market");
         Assert.True(mk.GetProperty("stale").GetBoolean());
         Assert.Equal(1, mk.GetProperty("quotes").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Market_plugin_uses_1d_range_regularMarketChangePercent_parallel_order_and_5s_cooldown()
+    {
+        var requests = 0;
+        var inflight = 0;
+        var maxInflight = 0;
+        var round = 1;
+        var urls = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var bothArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var http = new HttpClient(new AsyncStubHandler(async (req, ct) =>
+        {
+            var url = req.RequestUri!.ToString();
+            urls.Enqueue(url);
+            Interlocked.Increment(ref requests);
+            var cur = Interlocked.Increment(ref inflight);
+            int prevMax;
+            while (cur > (prevMax = Volatile.Read(ref maxInflight)) && Interlocked.CompareExchange(ref maxInflight, cur, prevMax) != prevMax) { }
+            if (cur >= 2) bothArrived.TrySetResult();
+
+            try
+            {
+                if (round == 1)
+                {
+                    await bothArrived.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+                }
+                var isSpy = url.Contains("/SPY?", StringComparison.Ordinal);
+                var price = isSpy ? (round == 1 ? 500.0 : 510.0) : 200.0;
+                var pct = isSpy ? (round == 1 ? 0.42 : 2.15) : -1.25;
+                var body = $$$"""{"chart":{"result":[{"meta":{"regularMarketPrice":{{{price}}},"regularMarketChangePercent":{{{pct}}},"chartPreviousClose":400.0}}]}}""";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            }
+            finally
+            {
+                Interlocked.Decrement(ref inflight);
+            }
+        }));
+
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var plugin = new MarketPlugin(http, () => new MarketSettings(true, ["SPY", "QQQ"]));
+        using var h = new PluginHarness(plugin, time);
+
+        // Wait for OnInitialize's initial timer fetch to complete before asserting counts.
+        await Eventually.TrueAsync(() => Volatile.Read(ref requests) >= 2);
+        Assert.True(await plugin.RefreshAsync(force: true)); // blocked by 5s cooldown
+
+        Assert.Equal(2, requests);
+        Assert.True(maxInflight >= 2, $"Expected parallel requests, maxInflight={maxInflight}");
+        Assert.All(urls, u => Assert.Contains("interval=1d&range=1d", u));
+
+        var mk = h.State("market");
+        var quotes = mk.GetProperty("quotes");
+        Assert.Equal(2, quotes.GetArrayLength());
+        Assert.Equal("SPY", quotes[0].GetProperty("symbol").GetString());
+        Assert.Equal(0.42, quotes[0].GetProperty("changePct").GetDouble());
+        Assert.Equal("QQQ", quotes[1].GetProperty("symbol").GetString());
+        Assert.Equal(-1.25, quotes[1].GetProperty("changePct").GetDouble());
+
+        // Still inside 5s cooldown: no HTTP call made.
+        time.Advance(TimeSpan.FromSeconds(4));
+        Assert.True(await plugin.RefreshAsync(force: true));
+        Assert.Equal(2, requests);
+
+        // Past 5s cooldown: fresh fetch runs and updates published state.
+        round = 2;
+        time.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(await plugin.RefreshAsync(force: true));
+        Assert.Equal(4, requests);
+
+        quotes = h.State("market").GetProperty("quotes");
+        Assert.Equal(510.0, quotes[0].GetProperty("price").GetDouble());
+        Assert.Equal(2.15, quotes[0].GetProperty("changePct").GetDouble());
+    }
+
+    private sealed class AsyncStubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            respond(request, cancellationToken);
     }
 
     [Fact]

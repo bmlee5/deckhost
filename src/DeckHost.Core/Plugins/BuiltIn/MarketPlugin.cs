@@ -9,13 +9,13 @@ namespace DeckHost.Core.Plugins.BuiltIn;
 
 /// <summary>
 /// Read-only Market Watchlist via Yahoo Finance public v8 chart endpoint (no API key).
-/// 5-minute cache, 2-minute failure retry, 30s forced-refresh guard, max 6 sanitized symbols.
+/// 5-minute cache, 2-minute failure retry, 5s forced-refresh guard, max 6 sanitized symbols.
 /// </summary>
 public sealed partial class MarketPlugin(HttpClient http, Func<MarketSettings> settings) : DeckPluginBase
 {
     public static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan RetryAfterFailure = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan MinForcedGap = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan MinForcedGap = TimeSpan.FromSeconds(5);
     public const int MaxSymbols = 6;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -90,26 +90,15 @@ public sealed partial class MarketPlugin(HttpClient http, Func<MarketSettings> s
             _lastAttemptAt = now;
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            timeout.CancelAfter(TimeSpan.FromSeconds(4));
 
+            var fetched = await Task.WhenAll(symbols.Select(sym => FetchQuoteSafeAsync(sym, timeout.Token)));
             var results = new List<object>(symbols.Count);
-            var anyOk = false;
-            foreach (var sym in symbols)
+            foreach (var quote in fetched)
             {
-                try
-                {
-                    var quote = await FetchQuoteAsync(sym, timeout.Token);
-                    if (quote is not null)
-                    {
-                        results.Add(quote);
-                        anyOk = true;
-                    }
-                }
-                catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or NotSupportedException)
-                {
-                    Context.CreateLogger("DeckHost.Market").LogWarning("Quote fetch failed for {Symbol}: {Message}", sym, ex.Message);
-                }
+                if (quote is not null) results.Add(quote);
             }
+            var anyOk = results.Count > 0;
 
             _lastSymbolsKey = key;
             if (anyOk)
@@ -130,18 +119,39 @@ public sealed partial class MarketPlugin(HttpClient http, Func<MarketSettings> s
         finally { _gate.Release(); }
     }
 
+    private async Task<object?> FetchQuoteSafeAsync(string symbol, CancellationToken ct)
+    {
+        try
+        {
+            return await FetchQuoteAsync(symbol, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or NotSupportedException)
+        {
+            Context.CreateLogger("DeckHost.Market").LogWarning("Quote fetch failed for {Symbol}: {Message}", symbol, ex.Message);
+            return null;
+        }
+    }
+
     private async Task<object?> FetchQuoteAsync(string symbol, CancellationToken ct)
     {
-        var url = $"https://query1.finance.yahoo.com/v8/finance/chart/{Uri.EscapeDataString(symbol)}?interval=1d&range=2d";
+        var url = $"https://query1.finance.yahoo.com/v8/finance/chart/{Uri.EscapeDataString(symbol)}?interval=1d&range=1d";
         using var resp = await http.GetAsync(url, ct);
         if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"HTTP {(int)resp.StatusCode}");
         var data = await resp.Content.ReadFromJsonAsync<YahooChartResponse>(cancellationToken: ct);
         var meta = data?.Chart?.Result?.FirstOrDefault()?.Meta;
         if (meta?.RegularMarketPrice is not { } price || price <= 0) return null;
 
-        var prev = meta.ChartPreviousClose ?? meta.PreviousClose;
-        double? changePct = prev is > 0 ? Math.Round((price - prev.Value) * 100.0 / prev.Value, 2) : null;
-        return new { symbol, price = Math.Round(price, price >= 100 ? 2 : 2), changePct };
+        double? changePct;
+        if (meta.RegularMarketChangePercent is { } marketPct && double.IsFinite(marketPct))
+        {
+            changePct = Math.Round(marketPct, 2);
+        }
+        else
+        {
+            var prev = meta.ChartPreviousClose ?? meta.PreviousClose;
+            changePct = prev is > 0 ? Math.Round((price - prev.Value) * 100.0 / prev.Value, 2) : null;
+        }
+        return new { symbol, price = Math.Round(price, 2), changePct };
     }
 
     public override void Dispose() => _timer?.Dispose();
@@ -154,6 +164,7 @@ public sealed partial class MarketPlugin(HttpClient http, Func<MarketSettings> s
     private sealed record YahooResult([property: JsonPropertyName("meta")] YahooMeta? Meta);
     private sealed record YahooMeta(
         [property: JsonPropertyName("regularMarketPrice")] double? RegularMarketPrice,
+        [property: JsonPropertyName("regularMarketChangePercent")] double? RegularMarketChangePercent,
         [property: JsonPropertyName("chartPreviousClose")] double? ChartPreviousClose,
         [property: JsonPropertyName("previousClose")] double? PreviousClose);
 }
