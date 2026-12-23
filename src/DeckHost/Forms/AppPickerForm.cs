@@ -170,7 +170,7 @@ internal static class AppIcons
 
     private static Bitmap? Logo(string aumid)
     {
-        if (StoreApps.LogoPng(aumid, 48) is not { } png) return null;
+        if (StoreApps.LogoPng(aumid, 32) is not { } png) return null;
         using var ms = new MemoryStream(png);
         using var image = Image.FromStream(ms);
         return new Bitmap(image, 32, 32);

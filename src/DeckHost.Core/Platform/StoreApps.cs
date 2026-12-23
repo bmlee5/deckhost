@@ -51,7 +51,7 @@ public static partial class StoreApps
         catch (Exception) { return false; }
     }
 
-    /// <summary>The app's Start logo as PNG bytes (up to 256 KB), or null.</summary>
+    /// <summary>The app's logo as a size×size PNG, trimmed of the tile padding (see <see cref="LogoTrim"/>), or null.</summary>
     public static byte[]? LogoPng(string aumid, int size)
     {
         if (!TryParseAumid(aumid, out var pfn)) return null;
@@ -61,13 +61,14 @@ public static partial class StoreApps
                 foreach (var entry in package.GetAppListEntriesAsync().AsTask().GetAwaiter().GetResult())
                 {
                     if (!string.Equals(entry.AppUserModelId, aumid, StringComparison.OrdinalIgnoreCase)) continue;
-                    var reference = entry.DisplayInfo.GetLogo(new Windows.Foundation.Size(size, size));
+                    // Ask for a big asset: the mark is only ~35-50% of it, and it gets enlarged after trimming.
+                    var reference = entry.DisplayInfo.GetLogo(new Windows.Foundation.Size(256, 256));
                     using var winrt = reference.OpenReadAsync().AsTask().GetAwaiter().GetResult();
                     using var stream = winrt.AsStreamForRead();
                     using var copy = new MemoryStream();
                     stream.CopyTo(copy);
                     var bytes = copy.ToArray();
-                    return bytes.Length is > 8 and < 256 * 1024 && bytes[0] == 0x89 && bytes[1] == (byte)'P' ? bytes : null;
+                    return bytes.Length is > 8 and < 1024 * 1024 && bytes[0] == 0x89 && bytes[1] == (byte)'P' ? LogoTrim.Normalize(bytes, size) : null;
                 }
         }
         catch (Exception) { /* no logo */ }
