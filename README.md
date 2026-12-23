@@ -1,5 +1,9 @@
 # DeckHost
 
+| Deck | Mixer | Tools |
+| :---: | :---: | :---: |
+| ![DeckHost Deck view — app launcher tiles, system stats, weather, and media controls](screenshots/Screenshot_20261222-193703_Chrome.jpg) | ![DeckHost Mixer view — microphone, master, and per-app volume controls](screenshots/Screenshot_20261222-193852_Chrome.jpg) | ![DeckHost Tools view — Pomodoro timer, media controls, power actions, and weather](screenshots/Screenshot_20261222-193902_Chrome.jpg) |
+
 Turn a spare Android tablet into a USB-connected Stream Deck for your Windows PC.
 
 DeckHost is a Windows tray app. It serves a small web page to the tablet over USB, using `adb reverse`, so nothing goes over Wi-Fi. It never needs administrator rights. The full design is in [SPEC.md](SPEC.md).
