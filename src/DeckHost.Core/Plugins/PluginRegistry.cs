@@ -46,6 +46,26 @@ public sealed class PluginRegistry : IDisposable
         return null;
     }
 
+    /// <summary>What the Tray layout editor offers for a tile: user entries first (by kind), then built-ins by plugin.</summary>
+    public IReadOnlyList<Config.ActionChoice> TileChoices()
+    {
+        static (int Order, string Group) GroupOf(string id, string plugin) => id.Split('.')[0] switch
+        {
+            "app" => (0, "Apps"),
+            "url" => (1, "Websites"),
+            "folder" => (2, "Folders"),
+            "hotkey" => (3, "Hotkeys"),
+            "snippet" => (4, "Text snippets"),
+            _ => (5, plugin),
+        };
+        return _plugins
+            .SelectMany(p => p.Actions.Where(a => Config.DeckEdits.UsableOnTile(a.Id)).Select(a => (a, g: GroupOf(a.Id, p.Manifest.Name))))
+            .OrderBy(x => x.g.Order).ThenBy(x => x.g.Group, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(x => x.a.Label, StringComparer.CurrentCultureIgnoreCase)
+            .Select(x => new Config.ActionChoice(x.a.Id, x.a.Label, x.g.Group))
+            .ToList();
+    }
+
     public IReadOnlySet<string> KnownActionIds() =>
         _plugins.SelectMany(p => p.Actions).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
 

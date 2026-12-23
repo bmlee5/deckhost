@@ -42,6 +42,13 @@ public static class DeckConfigLoader
         return JsonSchema.FromText(reader.ReadToEnd());
     });
 
+    // Hand-edited files may carry comments and trailing commas; the element's raw text still holds them.
+    private static readonly JsonSerializerOptions ReadOptions = new(JsonFile.Options)
+    {
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
     public static DeckLoadResult Load(string json, IReadOnlySet<string> knownActionIds)
     {
         JsonDocument doc;
@@ -68,7 +75,7 @@ public static class DeckConfigLoader
                 return new DeckLoadResult(null, schemaErrors.Count > 0 ? schemaErrors : ["deck.json does not match the schema."]);
             }
 
-            var config = doc.RootElement.Deserialize<DeckConfig>(JsonFile.Options)!;
+            var config = doc.RootElement.Deserialize<DeckConfig>(ReadOptions)!;
             var errors = CrossCheck(config, knownActionIds);
             return errors.Count == 0 ? new DeckLoadResult(config, []) : new DeckLoadResult(null, errors);
         }
@@ -149,4 +156,22 @@ public sealed class DeckConfigService
         }
         return result;
     }
+
+    /// <summary>
+    /// Layout editor save: validates exactly like a hand-edited file, keeps the previous file as deck.backup.json,
+    /// writes atomically and makes the result live. Nothing is written when validation fails.
+    /// </summary>
+    public DeckLoadResult Save(DeckConfig config)
+    {
+        var text = DeckEdits.Serialize(config);
+        var result = DeckConfigLoader.Load(text, _knownActions());
+        if (result.Config is not { } valid) return result;
+        if (File.Exists(_path)) File.Copy(_path, BackupPath, overwrite: true);
+        JsonFile.WriteText(_path, text);
+        Volatile.Write(ref _current, valid);
+        Reloaded?.Invoke(valid);
+        return result;
+    }
+
+    public string BackupPath => Path.Combine(Path.GetDirectoryName(_path) ?? ".", "deck.backup.json");
 }

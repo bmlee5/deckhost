@@ -46,6 +46,7 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
     private PairingForm? _pairingForm;
     private DevicesForm? _devicesForm;
     private AllowlistForm? _allowlistForm;
+    private DeckEditorForm? _deckEditor;
 
     public TrayContext()
     {
@@ -131,6 +132,7 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
             Item("Devices...", ShowDevices),
             Item("Allowlist...", ShowAllowlist),
             new ToolStripSeparator(),
+            Item("Edit deck layout...", ShowDeckEditor),
             Item("Open deck.json", OpenDeckFile),
             Item("Reload deck.json", ReloadDeck),
             new ToolStripSeparator(),
@@ -230,6 +232,13 @@ internal sealed class TrayContext : ApplicationContext, IHostNotifier
         if (_allowlistForm is { IsDisposed: false }) { _allowlistForm.Activate(); return; }
         _allowlistForm = new AllowlistForm(_allowlist);
         _allowlistForm.Show();
+    }
+
+    private void ShowDeckEditor()
+    {
+        if (_deckEditor is { IsDisposed: false }) { _deckEditor.Activate(); return; }
+        _deckEditor = new DeckEditorForm(_deck, _allowlist, _runtime.Registry.TileChoices);
+        _deckEditor.Show();
     }
 
     private void ShowSettings()

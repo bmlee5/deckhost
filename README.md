@@ -27,9 +27,20 @@ Your data lives in `%LOCALAPPDATA%\DeckHost`:
 |---|---|
 | `devices.json` | Paired tablets (only a hash of each token) |
 | `allowlist.json` | Apps, folders, URLs, hotkeys and snippets the deck may use. Change it only through **Tray → Allowlist**. Snippet text is encrypted for your Windows account (DPAPI) and only works on this PC. |
-| `deck.json` | Tile layouts and per-app profiles. Edit it by hand, then use **Tray → Reload deck.json**. |
+| `deck.json` | Tile layouts and per-app profiles. Use **Tray → Edit deck layout...**, or edit it by hand and use **Tray → Reload deck.json**. |
 | `settings.json` | adb path, tablet serial, weather location (default Aurora, CO 80016), Pomodoro lengths (default 25/5). Change these from the Tray. |
 | `logs\` | Daily logs, 7 days kept. Tokens, PINs and snippet text are never logged. |
+
+### Layout editor
+
+**Tray → Edit deck layout...** shows the tablet's 4×3 grid for each profile.
+
+- Click a tile, pick an action from the list on the right (search box, then Enter or double-click), and change its label if you like.
+- Drag a tile onto another to swap them. **Clear tile** empties it.
+- **Add app...** adds a Start-menu app to the allowlist and puts it on the selected empty tile.
+- The profile bar adds, copies, renames and deletes profiles, and picks the default.
+- The **Auto-switch rules** tab sets which app (or window title) switches the tablet to which profile.
+- **Save** checks everything first, then the tablet updates right away. The previous file is kept as `deck.backup.json`. Saving rewrites the file, so comments you typed into deck.json by hand are not kept.
 
 ### deck.json example
 
