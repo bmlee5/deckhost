@@ -1,4 +1,5 @@
 using DeckHost.Core.Allowlist;
+using DeckHost.Core.Platform;
 
 namespace DeckHost.Forms;
 
@@ -76,17 +77,18 @@ internal sealed class AllowlistForm : Form
 
     private void AddApp()
     {
-        using var dialog = new OpenFileDialog
-        {
-            Title = "Choose an app (.exe)",
-            Filter = "Programs (*.exe)|*.exe",
-            DereferenceLinks = true,
-            CheckFileExists = true,
-        };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        var label = Prompt.Ask(this, "Tile label (max 12 characters):", Path.GetFileNameWithoutExtension(dialog.FileName));
+        var existing = _store.List().Where(e => e.Kind == AllowlistKind.App).Select(e => e.Target);
+        using var picker = new AppPickerForm(existing);
+        if (picker.ShowDialog(this) != DialogResult.OK || picker.Choice is not { } app) return;
+        var label = Prompt.Ask(this, "Tile label (max 12 characters):", InstalledApps.SuggestLabel(app));
         if (label is null) return;
-        Try(() => _store.AddApp(label, dialog.FileName));
+        Try(() =>
+        {
+            var entry = _store.AddApp(label, app.ExePath);
+            if (MessageBox.Show(this, $"Added \"{entry.Label}\".\n\nIts action id is {entry.Id}. Copy it to the clipboard for deck.json?",
+                    "App added", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                Clipboard.SetText(entry.Id);
+        });
     }
 
     private void AddFolder()

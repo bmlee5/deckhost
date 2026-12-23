@@ -71,3 +71,7 @@ GlobalAlloc
 GlobalLock
 GlobalUnlock
 GlobalFree
+ShellLink
+IShellLinkW
+IPersistFile
+SLGP_FLAGS

@@ -33,6 +33,8 @@ Your data lives in `%LOCALAPPDATA%\DeckHost`:
 
 ### deck.json example
 
+To add an app, open **Tray → Allowlist → Add app...**. It lists the apps in your Start menu with their icons. Type part of the name (for example `word` or `chrome`), press Enter, and confirm the tile label. DeckHost then offers to copy the new action ID for `deck.json`. If an app isn't listed, use **Browse for .exe...** in the same window. Start-menu shortcuts that need launch options (for example Discord's or Python's module docs) aren't listed, because DeckHost never launches with arguments.
+
 Each tile points to an allowlist ID. Copy IDs with **Allowlist → Copy id**. Paths, URLs and key combos are never written in `deck.json`.
 
 ```json
